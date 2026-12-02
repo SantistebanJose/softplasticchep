@@ -50,6 +50,74 @@ include("header.php");
     .pc-img-placeholder {
         color: #b0b4bb;
     }
+    .pc-molde-productos {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        min-width: 0;
+    }
+    .pc-molde-productos .badge {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: left;
+    }
+    .pc-td-acciones {
+        white-space: nowrap;
+    }
+    .pc-molde-stock-btn {
+        min-height: 38px;
+        padding-inline: 12px;
+        font-weight: 700;
+        border-radius: 9px;
+    }
+    .pc-molde-icon-btn {
+        width: 38px;
+        height: 38px;
+        display: inline-grid;
+        place-items: center;
+        border-radius: 9px;
+    }
+    @media (max-width: 640px) {
+        .pc-card .pc-card-header { gap: 10px; }
+        .pc-card .pc-card-header h2 { margin: 0; }
+        .pc-card .pc-filtros { display: grid !important; grid-template-columns: 1fr; gap: 9px !important; }
+        .pc-card .pc-filtros br { display: none; }
+        .pc-card .pc-filtros input,
+        .pc-card .pc-filtros select { width: 100%; max-width: none !important; min-height: 42px; }
+        .pc-moldes-list tbody tr {
+            overflow: hidden;
+            padding: 0;
+            border-radius: 15px;
+            box-shadow: 0 3px 12px rgba(20, 30, 60, .08);
+        }
+        .pc-moldes-list tbody td {
+            align-items: flex-start;
+            padding: 11px 13px;
+            text-align: left;
+            min-width: 0;
+        }
+        .pc-moldes-list tbody td::before { min-width: 66px; padding-top: 2px; }
+        .pc-moldes-list tbody td:first-child { align-items: center; }
+        .pc-moldes-list .pc-thumb,
+        .pc-moldes-list .pc-thumb-placeholder { width: 50px; height: 50px; border-radius: 12px; }
+        .pc-moldes-list tbody td[data-label="Nombre"] { font-weight: 750; color: #17233a; }
+        .pc-moldes-list tbody td[data-label="Productos"] { display: block; }
+        .pc-moldes-list tbody td[data-label="Productos"]::before { display: block; margin-bottom: 8px; }
+        .pc-molde-productos { width: 100%; }
+        .pc-molde-productos .badge { max-width: 100%; padding: 6px 9px; line-height: 1.25; }
+        .pc-moldes-list tbody td.pc-td-acciones {
+            display: flex;
+            justify-content: flex-start;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 12px 13px;
+            background: #f8faff;
+            border-top: 1px solid #e4eaf3;
+        }
+        .pc-moldes-list tbody td.pc-td-acciones .pc-molde-stock-btn { flex: 1 1 auto; }
+        .pc-molde-icon-btn { width: 42px; height: 42px; background: #fff; }
+    }
 </style>
 
 <div class="pc-card">
@@ -71,7 +139,7 @@ include("header.php");
         </select>
     </div>
 
-    <div class="pc-table-wrap pc-table-responsive-cards">
+    <div class="pc-table-wrap pc-table-responsive-cards pc-moldes-list">
     <table class="pc-table" id="tablaMoldes">
         <thead>
             <tr>
@@ -160,6 +228,46 @@ include("header.php");
 </div>
 
 <!-- Modal Ver Foto (zoom de la miniatura del listado) -->
+<div class="modal fade" id="modalRegularizarStockMolde" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="formRegularizarStockMolde">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="fa-solid fa-boxes-stacked me-2"></i>Regularizar stock para Ensamblaje</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="regularizar_molde_id">
+          <div class="fw-semibold mb-3" id="regularizar_molde_nombre"></div>
+          <div class="alert alert-info py-2">Registra stock físico ya producido. La categoría ayuda a dirigirlo al producto compatible en Ensamblaje. No se consumen materiales.</div>
+          <div class="mb-3">
+            <label class="form-label" for="regularizar_categoria_id">Categoría *</label>
+            <select class="form-select" id="regularizar_categoria_id" required><option value="">Selecciona categoría...</option></select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="regularizar_color_id">Color *</label>
+            <select class="form-select" id="regularizar_color_id" required><option value="">Selecciona color...</option></select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="regularizar_cantidad">Cantidad *</label>
+            <input class="form-control" id="regularizar_cantidad" type="number" min="0.0001" max="999999999" step="0.0001" placeholder="0" required>
+            <div class="form-text">Unidad configurada para este molde: <strong id="regularizar_unidad">Cargando unidad...</strong><span id="regularizar_precision"></span></div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="regularizar_sucursal_id">Sucursal donde está el stock *</label>
+            <select class="form-select" id="regularizar_sucursal_id" required><option value="">Selecciona sucursal...</option></select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btnGuardarRegularizacionMolde">Registrar stock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Ver Foto (zoom de la miniatura del listado) -->
 <div class="modal fade" id="modalVerFotoMolde" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">
@@ -181,11 +289,15 @@ include("header.php");
 <script>
 const CONTROLADOR_MOLDES    = 'controllers/clssMoldes.php';
 const CONTROLADOR_PRODUCTOS = 'controllers/clssProductos.php';
+const CONTROLADOR_PRODUCCION = 'controllers/clssProduccion.php';
 const modalMolde        = new bootstrap.Modal(document.getElementById('modalMolde'));
 const modalVerFotoMolde = new bootstrap.Modal(document.getElementById('modalVerFotoMolde'));
+const modalRegularizarStockMolde = new bootstrap.Modal(document.getElementById('modalRegularizarStockMolde'));
 
 const llamarMoldes    = (accion, params = {}) => llamar(CONTROLADOR_MOLDES, accion, params);
 const llamarProductos = (accion, params = {}) => llamar(CONTROLADOR_PRODUCTOS, accion, params);
+const llamarProduccion = (accion, params = {}) => llamar(CONTROLADOR_PRODUCCION, accion, params);
+let opcionesRegularizacionMolde = {categorias: [], colores: [], sucursales: []};
 document.addEventListener('DOMContentLoaded', () => {
     Promise.all([
         cargarProductosSelect(),
@@ -360,6 +472,10 @@ function escapeAttr(texto) {
     return String(texto ?? '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 }
 
+function escapeHtmlMolde(texto) {
+    return String(texto ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 async function cargarMoldes() {
     const texto  = document.getElementById('fm_texto').value.trim();
     const estado = document.getElementById('fm_estado').value;
@@ -368,7 +484,7 @@ async function cargarMoldes() {
     const tbody = document.getElementById('tbodyMoldes');
 
     if (!json.success) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;">${json.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;">${escapeHtmlMolde(json.message)}</td></tr>`;
         return;
     }
 
@@ -381,8 +497,8 @@ async function cargarMoldes() {
     tbody.innerHTML = moldes.map(m => {
         const productos = m.js_producto || [];
         const badgesProductos = productos.length
-            ? productos.map(p => `<span class="badge bg-light text-dark border me-1 mb-1">${p.codigo} - ${p.descripcion}</span>`).join('')
-            : '-';
+            ? `<div class="pc-molde-productos">${productos.map(p => `<span class="badge bg-light text-dark border">${escapeHtmlMolde(p.codigo)} · ${escapeHtmlMolde(p.descripcion)}</span>`).join('')}</div>`
+            : '<span class="text-muted">Sin productos asociados</span>';
 
         return `
     <tr id="fila-molde-${m.id}">
@@ -390,27 +506,93 @@ async function cargarMoldes() {
             ? `<img src="${m.img_ruta}" class="pc-thumb" alt="" onclick="verFotoMolde('${m.img_ruta}')">`
             : `<span class="pc-thumb-placeholder"><i class="fa-solid fa-image"></i></span>`}
         </td>
-        <td data-label="Nombre">${m.nombre}</td>
-        <td data-label="Forma">${m.forma ?? '-'}</td>
+        <td data-label="Nombre">${escapeHtmlMolde(m.nombre)}</td>
+        <td data-label="Forma">${escapeHtmlMolde(m.forma ?? '-')}</td>
         <td data-label="Productos">${badgesProductos}</td>
         <td data-label="Estado">${!m.deleted_at
             ? '<span class="badge bg-success">Activo</span>'
             : '<span class="badge bg-secondary">Inactivo</span>'}
         </td>
         <td data-label="Acciones" class="pc-td-acciones">
-            <button class="pc-icon-btn" onclick="abrirModalEditarMolde(${m.id})" title="Editar">
+            ${!m.deleted_at ? `<button class="btn btn-outline-primary pc-molde-stock-btn" onclick="abrirRegularizacionStockMolde(${m.id})" title="Regularizar stock para Ensamblaje"><i class="fa-solid fa-boxes-stacked me-1"></i>Añadir stock</button>` : ''}
+            <button class="pc-icon-btn pc-molde-icon-btn" onclick="abrirModalEditarMolde(${m.id})" title="Editar">
                 <i class="fa-solid fa-pen"></i>
             </button>
             ${!m.deleted_at
-                ? `<button class="pc-icon-btn" onclick="eliminarMolde(${m.id})" title="Desactivar">
+                ? `<button class="pc-icon-btn pc-molde-icon-btn" onclick="eliminarMolde(${m.id})" title="Desactivar">
                        <i class="fa-solid fa-trash"></i></button>`
-                : `<button class="pc-icon-btn" onclick="reactivarMolde(${m.id})" title="Reactivar">
+                : `<button class="pc-icon-btn pc-molde-icon-btn" onclick="reactivarMolde(${m.id})" title="Reactivar">
                        <i class="fa-solid fa-rotate-left"></i></button>`
             }
         </td>
     </tr>`;
     }).join('');
 }
+
+async function abrirRegularizacionStockMolde(moldeId) {
+    try {
+        const json = await llamarProduccion('OPCIONESREGULARIZACIONMOLDE', {molde_id: moldeId});
+        if (!json.success) throw new Error(json.message || 'No se pudieron cargar los datos del molde.');
+        document.getElementById('regularizar_molde_id').value = moldeId;
+        document.getElementById('regularizar_molde_nombre').textContent = json.molde?.nombre || 'Molde';
+        const selCategoria = document.getElementById('regularizar_categoria_id');
+        selCategoria.innerHTML = '<option value="">Selecciona categoría...</option>' + (json.categorias || []).map(c =>
+            `<option value="${Number(c.id)}">${escapeHtmlMolde(c.nombre)}</option>`
+        ).join('');
+        const selColor = document.getElementById('regularizar_color_id');
+        selColor.innerHTML = '<option value="">Selecciona color...</option>' + (json.colores || []).map(c =>
+            `<option value="${Number(c.id)}">${escapeHtmlMolde(c.nombre)}</option>`
+        ).join('');
+        const selSucursal = document.getElementById('regularizar_sucursal_id');
+        selSucursal.innerHTML = '<option value="">Selecciona sucursal...</option>' + (json.sucursales || []).map(s =>
+            `<option value="${Number(s.id)}">${escapeHtmlMolde(s.nombre)}</option>`
+        ).join('');
+        document.getElementById('formRegularizarStockMolde').reset();
+        document.getElementById('regularizar_molde_id').value = moldeId;
+        document.getElementById('regularizar_molde_nombre').textContent = json.molde?.nombre || 'Molde';
+        opcionesRegularizacionMolde = json;
+        if ((json.categorias || []).length === 1) selCategoria.value = String(json.categorias[0].id);
+        actualizarUnidadRegularizacionMolde();
+        modalRegularizarStockMolde.show();
+    } catch (error) {
+        Swal.fire('No se pudo abrir', error.message || 'Vuelve a cargar el listado de moldes.', 'error');
+    }
+}
+
+function actualizarUnidadRegularizacionMolde() {
+    const categoria = (opcionesRegularizacionMolde.categorias || []).find(c => String(c.id) === document.getElementById('regularizar_categoria_id').value);
+    const unidad = categoria?.unidad_medida;
+    document.getElementById('regularizar_unidad').textContent = unidad || 'Selecciona categoría';
+    const cantidad = document.getElementById('regularizar_cantidad');
+    const esKg = String(unidad || '').trim().toUpperCase() === 'KG';
+    cantidad.step = esKg ? '0.0001' : '1';
+    cantidad.min = esKg ? '0.0001' : '1';
+    document.getElementById('regularizar_precision').textContent = unidad ? (esKg ? ' · admite decimales' : ' · ingresa unidades enteras') : '';
+}
+
+document.getElementById('regularizar_categoria_id').addEventListener('change', actualizarUnidadRegularizacionMolde);
+document.getElementById('formRegularizarStockMolde').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const boton = document.getElementById('btnGuardarRegularizacionMolde');
+    boton.disabled = true;
+    try {
+        const json = await llamarProduccion('REGULARIZARSTOCKMOLDE', {
+            molde_id: document.getElementById('regularizar_molde_id').value,
+            categoria_material_id: document.getElementById('regularizar_categoria_id').value,
+            color_id: document.getElementById('regularizar_color_id').value,
+            cantidad: document.getElementById('regularizar_cantidad').value,
+            sucursal_id: document.getElementById('regularizar_sucursal_id').value,
+        });
+        if (!json.success) throw new Error(json.message || 'No se pudo registrar el stock.');
+        modalRegularizarStockMolde.hide();
+        await Swal.fire('Stock regularizado', `${json.message} Quedó en Ensamblaje como producción #${json.produccion_id}.`, 'success');
+        await cargarMoldes();
+    } catch (error) {
+        Swal.fire('Error', error.message || 'No se pudo regularizar el stock.', 'error');
+    } finally {
+        boton.disabled = false;
+    }
+});
 
 // ── Crear / Editar ───────────────────────────────────────────────────────────
 function abrirModalCrearMolde() {

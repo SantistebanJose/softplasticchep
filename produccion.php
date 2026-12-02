@@ -1270,6 +1270,10 @@ function tarjetaProduccionHtml(p, nuevosEstados, silencioso) {
     // necesita ensamblaje o no (item.necesita_ensamblaje === "no").
     const requiereEnsamblaje = necesitaEnsamblaje(p);
     const etapaTexto = requiereEnsamblaje ? 'ensamblaje' : 'empaquetado';
+    const esRegularizacionStockMolde = Boolean(p.regularizacion_stock_molde);
+    const unidadCantidad = esRegularizacionStockMolde
+        ? (p.unidad_salida_produccion || 'unidad')
+        : 'Kg insertados';
 
     const textoEstadoMap = {
         sin: 'Sin iniciar',
@@ -1291,6 +1295,7 @@ function tarjetaProduccionHtml(p, nuevosEstados, silencioso) {
     if (p.fecha) metaPartes.push(formatearFechaCorta(p.fecha));
     const tags = [];
     if (p.categoria_material_nombre) tags.push(p.categoria_material_nombre);
+    if (esRegularizacionStockMolde) tags.push('Stock regularizado · no consumió materiales');
 
     const mermas = Array.isArray(p.js_cantidades_merma) ? p.js_cantidades_merma : [];
     const resumenMerma = resumenMermasPorUnidad(mermas);
@@ -1329,16 +1334,16 @@ function tarjetaProduccionHtml(p, nuevosEstados, silencioso) {
         <div class="pc-prod-stats">
             <div class="pc-prod-stat">
                 <div class="num">${formatearCantidadProd(p.cantidad)}</div>
-                <div class="lbl">${p.origen_cambio_molde_evento ? 'Kg nuevos' : 'Kg insertados'}</div>
+                <div class="lbl">${esRegularizacionStockMolde ? `Cantidad regularizada · ${unidadCantidad}` : (p.origen_cambio_molde_evento ? 'Kg nuevos' : unidadCantidad)}</div>
             </div>
             <div class="pc-prod-stat">
-                <div class="num">${p.items_count}</div>
-                <div class="lbl">Material${p.items_count == 1 ? '' : 'es'}</div>
+                <div class="num">${esRegularizacionStockMolde ? '—' : p.items_count}</div>
+                <div class="lbl">${esRegularizacionStockMolde ? 'Materiales no consumidos' : `Material${p.items_count == 1 ? '' : 'es'}`}</div>
             </div>
         </div>
 
         ${tags.length ? `<div class="pc-prod-tags">${tags.map(t => typeof t === 'string' ? `<span class="pc-prod-tag">${t}</span>` : `<span class="pc-prod-tag ${t.clase}">${t.texto}</span>`).join('')}</div>` : ''}
-        ${!puedeGestionar ? '<div class="pc-prod-sin-ensamblaje"><i class="fa-solid fa-eye"></i> Solo seguimiento · registrado por otro operario</div>' : ''}
+        ${!puedeGestionar && !esRegularizacionStockMolde ? '<div class="pc-prod-sin-ensamblaje"><i class="fa-solid fa-eye"></i> Solo seguimiento · registrado por otro operario</div>' : ''}
 
         <div class="pc-prod-corrida-line"><i class="fa-regular fa-clock"></i> ${estadoCorridaTexto(p)}</div>
         ${p.cierre_cambio_molde ? `<div class="pc-prod-corrida-line text-warning-emphasis"><i class="fa-solid fa-triangle-exclamation"></i> Cerrada por cambio de molde · remanente no medido${p.cierre_cambio_molde.molde ? ` · destino: ${p.cierre_cambio_molde.molde}` : ''}</div>` : ''}

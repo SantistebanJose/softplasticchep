@@ -122,6 +122,56 @@ include("header.php");
         padding: 40px 20px;
         color: #9ca3af;
     }
+    .pc-product-cards { display: none; }
+    .pc-mobile-product-card {
+        background: #fff;
+        border: 1px solid #e7ebf1;
+        border-radius: 14px;
+        padding: 14px;
+        box-shadow: 0 2px 8px rgba(16, 24, 40, .05);
+    }
+    .pc-mobile-product-head { display:flex; align-items:center; gap:12px; min-width:0; }
+    .pc-mobile-product-head .pc-thumb,
+    .pc-mobile-product-head .pc-thumb-placeholder { width:64px; height:64px; flex:0 0 64px; border-radius:11px; }
+    .pc-mobile-product-title { min-width:0; flex:1; }
+    .pc-mobile-product-title strong { display:block; color:#17233a; font-size:.98rem; line-height:1.25; overflow-wrap:anywhere; }
+    .pc-mobile-product-title small { color:#64748b; }
+    .pc-mobile-stock { margin:12px 0; padding:10px 12px; background:#eff6ff; border:1px solid #dbeafe; border-radius:10px; color:#155eef; font-weight:750; }
+    .pc-mobile-product-data { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+    .pc-mobile-product-data > div { min-width:0; padding:8px 9px; background:#f8fafc; border-radius:9px; }
+    .pc-mobile-product-data small { display:block; color:#64748b; font-size:.7rem; text-transform:uppercase; letter-spacing:.03em; }
+    .pc-mobile-product-data span { display:block; color:#344054; font-size:.84rem; font-weight:600; overflow-wrap:anywhere; }
+    .pc-mobile-add-stock { width:100%; min-height:46px; border:0; border-radius:10px; color:#fff; background:linear-gradient(135deg,#1769e0,#1455c0); font-weight:750; box-shadow:0 3px 8px rgba(21,94,239,.2); }
+    .pc-mobile-add-stock:active { transform:scale(.99); }
+    .pc-mobile-stock-actions { display:flex; flex-direction:column; gap:7px; }
+    .pc-mobile-adjust-stock { width:100%; min-height:40px; border:1px solid #d0d5dd; border-radius:10px; color:#344054; background:#fff; font-weight:700; }
+    .pc-mobile-adjust-stock:hover { background:#f8fafc; border-color:#98a2b3; }
+    .pc-mobile-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; margin-top:10px; }
+    .pc-mobile-actions .pc-mobile-action-btn { min-width:0; min-height:52px; padding:6px 3px; border:1px solid #e7ebf1; border-radius:10px; background:#f8fafc; color:#475467; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
+    .pc-mobile-actions .pc-mobile-action-btn i { font-size:.95rem; }
+    .pc-mobile-actions .pc-mobile-action-btn small { font-size:.62rem; line-height:1; white-space:nowrap; }
+    .pc-mobile-actions .pc-mobile-action-btn:hover { background:#eef4ff; border-color:#c7d7fe; color:#155eef; }
+    .pc-mobile-actions .pc-mobile-action-btn.danger:hover { background:#fff1f0; border-color:#fecdca; color:#b42318; }
+    .pc-table .pc-actions-cell { min-width:250px; width:250px; }
+    .pc-product-actions { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,.9fr); gap:7px; align-items:center; }
+    .pc-product-actions .pc-action-primary,
+    .pc-product-actions .pc-action-secondary { min-height:36px; width:100%; margin:0; padding:6px 9px; display:inline-flex; align-items:center; justify-content:center; gap:6px; border-radius:8px; white-space:nowrap; font-size:.82rem; font-weight:700; }
+    .pc-product-actions .pc-action-primary { color:#fff; background:#155eef; border:1px solid #155eef; box-shadow:0 2px 5px rgba(21,94,239,.16); }
+    .pc-product-actions .pc-action-primary:hover { color:#fff; background:#124fca; border-color:#124fca; }
+    .pc-product-actions .pc-action-secondary { color:#344054; background:#fff; border:1px solid #d0d5dd; }
+    .pc-product-actions .pc-action-secondary:hover { color:#155eef; background:#f8fafc; border-color:#98a2b3; }
+    .pc-product-actions-icons { grid-column:1/-1; display:flex; align-items:center; gap:7px; padding-top:1px; }
+    .pc-product-actions-icons .pc-icon-btn { width:34px; height:34px; margin:0; border:1px solid #eaecf0; background:#f8fafc; }
+    .pc-product-actions-icons .pc-icon-btn:hover { border-color:#c7d7fe; background:#eef4ff; color:#155eef; }
+    @media (max-width: 767.98px) {
+        .pc-table-wrapper { display:none; }
+        .pc-product-cards { display:grid; gap:11px; }
+        .pc-card-header { align-items:stretch !important; }
+        .pc-card-header > div { display:grid !important; grid-template-columns:1fr; width:100%; }
+        .pc-card-header > div .pc-btn { width:100%; }
+        .pc-filtros { padding:12px; }
+        .pc-filtros .form-control, .pc-filtros .form-select { max-width:none !important; width:100%; }
+    }
 
     /* El formulario de armado puede crecer con cada molde; desplaza su cuerpo,
        manteniendo siempre visibles el encabezado y los botones. */
@@ -265,6 +315,9 @@ include("header.php");
             </tbody>
         </table>
     </div>
+    <div class="pc-product-cards" id="productosTarjetasMovil">
+        <div class="pc-empty-state">Cargando productos...</div>
+    </div>
 </div>
 
 <!-- Modal Crear/Editar -->
@@ -364,7 +417,7 @@ include("header.php");
     <div class="modal-content">
       <form id="formStockProducto">
         <div class="modal-header">
-          <h5 class="modal-title"><i class="fa-solid fa-boxes-stacked me-2"></i>Stock del producto</h5>
+          <h5 class="modal-title"><i class="fa-solid fa-boxes-stacked me-2"></i>Añadir stock</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body">
@@ -372,20 +425,21 @@ include("header.php");
           <input type="hidden" id="stock_producto_factor" value="0">
           <input type="hidden" id="stock_producto_unidad_venta" value="">
           <div class="fw-semibold mb-3" id="stock_producto_nombre"></div>
-          <div class="alert alert-info py-2">Ingresa el conteo físico final. Si cambia el saldo, se registrará una entrada o salida en el kardex.</div>
+          <div class="alert alert-info py-2">Ingresa la cantidad que se agregará al stock. Esta acción solo aumenta el saldo y registra una entrada en el kardex.</div>
+          <div class="small text-muted mb-2">Stock actual: <strong id="stock_producto_saldo_actual">0</strong> <span id="stock_producto_unidad_actual"></span></div>
           <div class="mb-3">
-            <label class="form-label" for="stock_producto_actual">Stock actual <span id="stock_producto_unidad" class="text-muted"></span></label>
+            <label class="form-label" for="stock_producto_actual">Cantidad a ingresar <span id="stock_producto_unidad" class="text-muted"></span></label>
             <div id="stock_actual_simple">
-              <input class="form-control" id="stock_producto_actual" type="number" min="0" max="999999.99" step="0.01" required>
+              <input class="form-control" id="stock_producto_actual" type="number" min="0.01" max="999999.99" step="0.01" placeholder="0" required>
             </div>
             <div id="stock_actual_compuesto" class="row g-2" hidden>
               <div class="col-6">
-                <label class="form-label" for="stock_producto_paquetes">Paquetes completos</label>
-                <input class="form-control" id="stock_producto_paquetes" type="number" min="0" step="1" value="0">
+                <label class="form-label" for="stock_producto_paquetes">Paquetes completos a ingresar</label>
+                <input class="form-control" id="stock_producto_paquetes" type="number" min="0" step="1" placeholder="0">
               </div>
               <div class="col-6">
-                <label class="form-label" for="stock_producto_sueltas">Unidades sueltas <span id="stock_producto_unidad_suelta"></span></label>
-                <input class="form-control" id="stock_producto_sueltas" type="number" min="0" step="1" value="0">
+                <label class="form-label" for="stock_producto_sueltas">Unidades sueltas a ingresar <span id="stock_producto_unidad_suelta"></span></label>
+                <input class="form-control" id="stock_producto_sueltas" type="number" min="0" step="1" placeholder="0">
               </div>
               <div class="col-12 small text-muted" id="stock_producto_conversion"></div>
               <div class="col-12 fw-semibold" id="stock_producto_preview"></div>
@@ -405,7 +459,34 @@ include("header.php");
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary" id="btnGuardarStockProducto">Guardar stock</button>
+          <button type="submit" class="btn btn-primary" id="btnGuardarStockProducto">Agregar stock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Modal para corregir el saldo según conteo físico -->
+<div class="modal fade" id="modalAjusteStockProducto" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="formAjusteStockProducto">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="fa-solid fa-scale-balanced me-2"></i>Ajustar stock</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="ajuste_stock_producto_id">
+          <div class="fw-semibold mb-3" id="ajuste_stock_producto_nombre"></div>
+          <div class="alert alert-warning py-2">Usa esta opción para corregir el saldo al conteo físico. La diferencia se registrará como entrada o salida en el kardex.</div>
+          <div class="small text-muted mb-2">Stock actual: <strong id="ajuste_stock_actual"></strong> <span id="ajuste_stock_unidad"></span></div>
+          <label class="form-label" for="ajuste_stock_final">Cantidad física contada</label>
+          <input class="form-control" id="ajuste_stock_final" type="number" min="0" max="999999.99" step="0.01" required>
+          <div class="form-text" id="ajuste_stock_diferencia"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-secondary" id="btnConfirmarAjusteStock">Registrar ajuste</button>
         </div>
       </form>
     </div>
@@ -551,7 +632,7 @@ include("header.php");
     <div class="modal-content">
       <form id="formConfigArmadoProducto">
         <div class="modal-header">
-          <h5 class="modal-title"><i class="fa-solid fa-hammer"></i> <span id="configArmadoTitulo">Configurar armado</span></h5>
+          <h5 class="modal-title"><i class="fa-solid fa-puzzle-piece"></i> <span id="configArmadoTitulo">Configurar armado</span></h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
@@ -584,6 +665,7 @@ const llamarProductos = (accion, params = {}) => llamar(CONTROLADOR, accion, par
 const llamarMoldes    = (accion, params = {}) => llamar(CONTROLADOR_MOLDES, accion, params);
 const modalProducto        = new bootstrap.Modal(document.getElementById('modalProducto'));
 const modalStockProducto   = new bootstrap.Modal(document.getElementById('modalStockProducto'));
+const modalAjusteStockProducto = new bootstrap.Modal(document.getElementById('modalAjusteStockProducto'));
 const modalConfigProducto  = new bootstrap.Modal(document.getElementById('modalConfigProducto'));
 const modalVerFotoProducto = new bootstrap.Modal(document.getElementById('modalVerFotoProducto'));
 const modalConfigArmadoProducto = new bootstrap.Modal(document.getElementById('modalConfigArmadoProducto'));
@@ -751,9 +833,11 @@ async function cargarProductos() {
 
     const json = await llamarProductos('LISTARPRODUCTOS', { texto, estado });
     const tbody = document.getElementById('tbodyProductos');
+    const tarjetas = document.getElementById('productosTarjetasMovil');
 
     if (!json.success) {
         tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;">${json.message}</td></tr>`;
+        tarjetas.innerHTML = `<div class="pc-empty-state">${escapeHtmlArmado(json.message || 'No se pudieron cargar los productos.')}</div>`;
         productosCache = [];
         return;
     }
@@ -763,6 +847,7 @@ async function cargarProductos() {
 
     if (productos.length === 0) {
         tbody.innerHTML = '<tr><td colspan="11"><div class="pc-empty-state"><i class="fa-solid fa-box-open fa-2x mb-2"></i><br>No hay productos registrados.</div></td></tr>';
+        tarjetas.innerHTML = '<div class="pc-empty-state"><i class="fa-solid fa-box-open fa-2x mb-2"></i><br>No hay productos registrados.</div>';
         return;
     }
 
@@ -784,28 +869,64 @@ async function cargarProductos() {
                 ? '<span class="pc-badge-estado bg-success text-white">Activo</span>'
                 : '<span class="pc-badge-estado bg-secondary text-white">Inactivo</span>'}
             </td>
-            <td>
-                <button class="pc-icon-btn" onclick="abrirModalEditar(${p.id})" title="Editar">
-                    <i class="fa-solid fa-pen"></i>
-                </button>
-                <button class="pc-icon-btn" onclick="abrirModalStockProducto(${p.id})" title="Stock y mínimos/máximos">
-                    <i class="fa-solid fa-boxes-stacked"></i>
-                </button>
-                <button class="pc-icon-btn" onclick="abrirModalConfiguracion(${p.id}, '${escapeAttr(p.descripcion)}')" title="Configurar">
-                    <i class="fa-solid fa-gear"></i>
-                </button>
-                <button class="pc-icon-btn" onclick="abrirModalConfiguracionArmado(${p.id}, '${escapeAttr(p.descripcion)}')" title="Configurar armado del producto">
-                    <i class="fa-solid fa-hammer"></i>
-                </button>
-                ${p.activo
-                    ? `<button class="pc-icon-btn" onclick="eliminarProducto(${p.id})" title="Desactivar">
-                           <i class="fa-solid fa-trash"></i></button>`
-                    : `<button class="pc-icon-btn" onclick="reactivarProducto(${p.id})" title="Reactivar">
-                           <i class="fa-solid fa-rotate-left"></i></button>`
-                }
+            <td class="pc-actions-cell">
+                <div class="pc-product-actions">
+                    <button type="button" class="pc-action-primary" onclick="abrirModalStockProducto(${p.id})" title="Añadir stock">
+                        <i class="fa-solid fa-circle-plus"></i><span>Añadir stock</span>
+                    </button>
+                    <button type="button" class="pc-action-secondary" onclick="abrirModalAjusteStockProducto(${p.id})" title="Ajustar al conteo físico">
+                        <i class="fa-solid fa-scale-balanced"></i><span>Ajustar</span>
+                    </button>
+                    <div class="pc-product-actions-icons">
+                        <button type="button" class="pc-icon-btn" onclick="abrirModalEditar(${p.id})" title="Editar"><i class="fa-solid fa-pen"></i></button>
+                        <button type="button" class="pc-icon-btn" onclick="abrirModalConfiguracion(${p.id}, '${escapeAttr(p.descripcion)}')" title="Configurar"><i class="fa-solid fa-gear"></i></button>
+                        <button type="button" class="pc-icon-btn" onclick="abrirModalConfiguracionArmado(${p.id}, '${escapeAttr(p.descripcion)}')" title="Configurar armado del producto"><i class="fa-solid fa-puzzle-piece"></i></button>
+                        ${p.activo
+                            ? `<button type="button" class="pc-icon-btn" onclick="eliminarProducto(${p.id})" title="Desactivar"><i class="fa-solid fa-trash"></i></button>`
+                            : `<button type="button" class="pc-icon-btn" onclick="reactivarProducto(${p.id})" title="Reactivar"><i class="fa-solid fa-rotate-left"></i></button>`}
+                    </div>
+                </div>
             </td>
         </tr>
     `).join('');
+    tarjetas.innerHTML = productos.map(p => {
+        const codigo = escapeHtmlArmado(p.codigo ?? '');
+        const descripcion = escapeHtmlArmado(p.descripcion ?? '');
+        const foto = p.img_ruta
+            ? `<img src="${escapeHtmlArmado(p.img_ruta)}" class="pc-thumb" alt="Foto de ${descripcion}" onclick="verFotoProducto('${escapeAttr(p.img_ruta)}')">`
+            : '<span class="pc-thumb-placeholder"><i class="fa-solid fa-image"></i></span>';
+        const stock = Number(p.stock ?? 0).toLocaleString('es-PE', { maximumFractionDigits: 2 });
+        const unidad = escapeHtmlArmado(p.unidad_venta_codigo ?? '');
+        const equivale = p.cant_equivale ? `${p.cant_equivale} ${escapeHtmlArmado(p.unidad_equivale_codigo ?? '')}` : '—';
+        const minimo = Number(p.stock_minimo ?? 0).toLocaleString('es-PE', { maximumFractionDigits: 2 });
+        const maximo = Number(p.stock_maximo ?? 0) > 0 ? Number(p.stock_maximo).toLocaleString('es-PE', { maximumFractionDigits: 2 }) : '—';
+        const estadoProducto = p.activo
+            ? '<span class="pc-badge-estado bg-success text-white">Activo</span>'
+            : '<span class="pc-badge-estado bg-secondary text-white">Inactivo</span>';
+        return `<article class="pc-mobile-product-card">
+            <div class="pc-mobile-product-head">${foto}<div class="pc-mobile-product-title"><strong>${codigo} · ${descripcion}</strong><small>${estadoProducto}</small></div></div>
+            <div class="pc-mobile-stock">Stock: ${stock} ${unidad}</div>
+            <div class="pc-mobile-product-data">
+                <div><small>Unidad</small><span>${unidad || '—'}</span></div>
+                <div><small>Equivale</small><span>${equivale}</span></div>
+                <div><small>Mínimo</small><span>${minimo}</span></div>
+                <div><small>Máximo</small><span>${maximo}</span></div>
+                <div><small>Peso unitario</small><span>${p.peso_unitario_g ?? '—'} g</span></div>
+            </div>
+            <div class="pc-mobile-stock-actions">
+                <button type="button" class="pc-mobile-add-stock" onclick="abrirModalStockProducto(${Number(p.id)})"><i class="fa-solid fa-circle-plus me-2"></i>Añadir stock</button>
+                <button type="button" class="pc-mobile-adjust-stock" onclick="abrirModalAjusteStockProducto(${Number(p.id)})"><i class="fa-solid fa-scale-balanced me-2"></i>Ajustar</button>
+            </div>
+            <div class="pc-mobile-actions">
+                <button type="button" class="pc-mobile-action-btn" onclick="abrirModalEditar(${Number(p.id)})" title="Editar" aria-label="Editar producto"><i class="fa-solid fa-pen"></i><small>Editar</small></button>
+                <button type="button" class="pc-mobile-action-btn" onclick="abrirModalConfiguracion(${Number(p.id)}, '${escapeAttr(p.descripcion)}')" title="Configurar" aria-label="Configurar producto"><i class="fa-solid fa-gear"></i><small>Config.</small></button>
+                <button type="button" class="pc-mobile-action-btn" onclick="abrirModalConfiguracionArmado(${Number(p.id)}, '${escapeAttr(p.descripcion)}')" title="Configurar armado del producto" aria-label="Configurar armado"><i class="fa-solid fa-puzzle-piece"></i><small>Armado</small></button>
+                ${p.activo
+                    ? `<button type="button" class="pc-mobile-action-btn danger" onclick="eliminarProducto(${Number(p.id)})" title="Desactivar" aria-label="Desactivar producto"><i class="fa-solid fa-trash"></i><small>Desactivar</small></button>`
+                    : `<button type="button" class="pc-mobile-action-btn" onclick="reactivarProducto(${Number(p.id)})" title="Reactivar" aria-label="Reactivar producto"><i class="fa-solid fa-rotate-left"></i><small>Reactivar</small></button>`}
+            </div>
+        </article>`;
+    }).join('');
 }
 
 function escapeAttr(texto) {
@@ -921,27 +1042,25 @@ function abrirModalStockProducto(id) {
         && Boolean(p.unidad_equivale_codigo);
     document.getElementById('stock_producto_factor').value = esStockCompuesto ? factorEquivalencia : 0;
     const stock = Number(p.stock ?? 0);
+    document.getElementById('stock_producto_saldo_actual').textContent = stock.toFixed(2);
+    document.getElementById('stock_producto_unidad_actual').textContent = p.unidad_venta_codigo ?? '';
     const cajaSimple = document.getElementById('stock_actual_simple');
     const cajaCompuesta = document.getElementById('stock_actual_compuesto');
     cajaSimple.hidden = esStockCompuesto;
     cajaCompuesta.hidden = !esStockCompuesto;
     document.getElementById('stock_producto_actual').required = !esStockCompuesto;
-    document.getElementById('stock_producto_paquetes').required = esStockCompuesto;
-    document.getElementById('stock_producto_sueltas').required = esStockCompuesto;
+    document.getElementById('stock_producto_paquetes').required = false;
+    document.getElementById('stock_producto_sueltas').required = false;
     if (esStockCompuesto) {
-        const paquetes = Math.floor(stock + 0.000001);
-        let sueltas = Math.round((stock - paquetes) * factorEquivalencia);
-        const paquetesFinales = sueltas >= factorEquivalencia ? paquetes + 1 : paquetes;
-        if (sueltas >= factorEquivalencia) sueltas = 0;
-        document.getElementById('stock_producto_paquetes').value = paquetesFinales;
-        document.getElementById('stock_producto_sueltas').value = sueltas;
+        document.getElementById('stock_producto_paquetes').value = '';
+        document.getElementById('stock_producto_sueltas').value = '';
         document.getElementById('stock_producto_sueltas').max = String(factorEquivalencia - 1);
         document.getElementById('stock_producto_unidad_suelta').textContent = p.unidad_equivale_codigo;
         document.getElementById('stock_producto_conversion').textContent = `1 ${p.unidad_venta_codigo} = ${factorEquivalencia} ${p.unidad_equivale_codigo}`;
         document.getElementById('stock_producto_unidad').textContent = `(${p.unidad_venta_codigo} + ${p.unidad_equivale_codigo})`;
         document.getElementById('stock_producto_preview').textContent = '';
     } else {
-        document.getElementById('stock_producto_actual').value = stock.toFixed(2);
+        document.getElementById('stock_producto_actual').value = '';
         document.getElementById('stock_producto_preview').textContent = '';
     }
     if (esStockCompuesto) actualizarPreviewStockCompuesto();
@@ -952,6 +1071,55 @@ function abrirModalStockProducto(id) {
     modalStockProducto.show();
 }
 
+function abrirModalAjusteStockProducto(id) {
+    const p = productosCache.find(item => String(item.id) === String(id));
+    if (!p) {
+        Swal.fire('No se pudo abrir', 'Vuelve a cargar el listado de productos.', 'warning');
+        return;
+    }
+    const stockActual = Number(p.stock ?? 0);
+    document.getElementById('ajuste_stock_producto_id').value = p.id;
+    document.getElementById('ajuste_stock_producto_nombre').textContent = `${p.codigo ?? ''} — ${p.descripcion ?? ''}`;
+    document.getElementById('ajuste_stock_actual').textContent = stockActual.toFixed(2);
+    document.getElementById('ajuste_stock_unidad').textContent = p.unidad_venta_codigo ?? '';
+    document.getElementById('ajuste_stock_final').value = stockActual.toFixed(2);
+    actualizarDiferenciaAjusteStock();
+    modalAjusteStockProducto.show();
+}
+
+function actualizarDiferenciaAjusteStock() {
+    const actual = Number(document.getElementById('ajuste_stock_actual').textContent || 0);
+    const final = Number(document.getElementById('ajuste_stock_final').value || 0);
+    const diferencia = Math.round((final - actual) * 100) / 100;
+    const texto = diferencia > 0
+        ? `Se registrará una entrada de ${diferencia.toFixed(2)}.`
+        : diferencia < 0
+            ? `Se registrará una salida de ${Math.abs(diferencia).toFixed(2)}.`
+            : 'El conteo coincide con el stock actual.';
+    document.getElementById('ajuste_stock_diferencia').textContent = texto;
+}
+
+document.getElementById('ajuste_stock_final').addEventListener('input', actualizarDiferenciaAjusteStock);
+document.getElementById('formAjusteStockProducto').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const boton = document.getElementById('btnConfirmarAjusteStock');
+    boton.disabled = true;
+    try {
+        const json = await llamarProductos('AJUSTARSTOCKPRODUCTO', {
+            producto_id: document.getElementById('ajuste_stock_producto_id').value,
+            stock_final: document.getElementById('ajuste_stock_final').value,
+        });
+        if (!json.success) throw new Error(json.message || 'No se pudo ajustar el stock.');
+        modalAjusteStockProducto.hide();
+        await Swal.fire('Listo', json.message, 'success');
+        await cargarProductos();
+    } catch (error) {
+        Swal.fire('Error', error.message || 'No se pudo ajustar el stock.', 'error');
+    } finally {
+        boton.disabled = false;
+    }
+});
+
 function actualizarPreviewStockCompuesto() {
     const factor = Number(document.getElementById('stock_producto_factor').value);
     if (!factor) return;
@@ -960,7 +1128,8 @@ function actualizarPreviewStockCompuesto() {
     const stockVenta = (paquetes + sueltas / factor).toFixed(2);
     const unidadVenta = document.getElementById('stock_producto_unidad_venta').value;
     const unidadSuelta = document.getElementById('stock_producto_unidad_suelta').textContent;
-    document.getElementById('stock_producto_preview').textContent = `${paquetes} paquetes + ${sueltas} ${unidadSuelta} = ${stockVenta} ${unidadVenta}`;
+    const stockActual = Number(document.getElementById('stock_producto_saldo_actual').textContent || 0);
+    document.getElementById('stock_producto_preview').textContent = `Ingreso: ${paquetes} paquetes + ${sueltas} ${unidadSuelta} = ${stockVenta} ${unidadVenta}. Nuevo stock: ${(stockActual + Number(stockVenta)).toFixed(2)} ${unidadVenta}.`;
 }
 ['stock_producto_paquetes', 'stock_producto_sueltas'].forEach(id => {
     document.getElementById(id).addEventListener('input', actualizarPreviewStockCompuesto);
@@ -981,13 +1150,13 @@ document.getElementById('formStockProducto').addEventListener('submit', async fu
             }
             stockNuevo = (paquetes + sueltas / factor).toFixed(2);
         }
-        const json = await llamarProductos('AJUSTARSTOCKPRODUCTO', {
+        const json = await llamarProductos('AGREGARSTOCKPRODUCTO', {
             producto_id: document.getElementById('stock_producto_id').value,
-            stock: stockNuevo,
+            cantidad_ingreso: stockNuevo,
             stock_minimo: document.getElementById('stock_producto_minimo').value,
             stock_maximo: document.getElementById('stock_producto_maximo').value,
         });
-        if (!json.success) throw new Error(json.message || 'No se pudo actualizar el stock.');
+        if (!json.success) throw new Error(json.message || 'No se pudo agregar stock.');
         modalStockProducto.hide();
         await Swal.fire('Listo', json.message, 'success');
         await cargarProductos();

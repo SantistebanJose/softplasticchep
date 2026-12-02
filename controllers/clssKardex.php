@@ -182,7 +182,7 @@ function obtenerKardex()
         $where[] = "fecha <= :fecha_fin";
         $params['fecha_fin'] = $fechaFin . ' 23:59:59';
     }
-    if ($tipoMovimiento !== '' && in_array($tipoMovimiento, ['COMPRA','PRODUCCION','EMPAQUETADO','VENTA'], true)) {
+    if ($tipoMovimiento !== '' && in_array($tipoMovimiento, ['COMPRA','PRODUCCION','EMPAQUETADO','VENTA','AJUSTE_STOCK'], true)) {
         $where[] = "tipo_movimiento = :tipo_movimiento";
         $params['tipo_movimiento'] = $tipoMovimiento;
     }
@@ -195,7 +195,11 @@ function obtenerKardex()
     ";
 
     $movimientos = executeQuery($conectar, $sql, $params);
-
+    if (($tipoItem === 'PRODUCTO' || $tipoItem === '') && ($tipoMovimiento === '' || $tipoMovimiento === 'AJUSTE_STOCK')) {
+        $movimientos = array_merge($movimientos, listarMovimientosManualesProducto($conectar, $itemId, $fechaInicio, $fechaFin));
+        usort($movimientos, static fn($a, $b) => strcmp((string)$a['fecha'], (string)$b['fecha']) ?: ((int)$a['movimiento_id'] <=> (int)$b['movimiento_id']));
+    }
+    conciliarSaldosMaterialesConStockActual($conectar, $movimientos);
     // ── Rellenar unidad_medida_id faltante (sin tocar la vista) ─────────────
     // Las filas de VENTA no traen unidad_medida_id. Se arrastra la última
     // unidad conocida del mismo ítem dentro del propio resultado.
@@ -286,7 +290,7 @@ function listarKardexGeneral()
         $where[] = "tipo_item = :tipo_item";
         $params['tipo_item'] = $tipoItem;
     }
-    if (in_array($tipoMovimiento, ['COMPRA', 'PRODUCCION', 'EMPAQUETADO', 'VENTA'], true)) {
+    if (in_array($tipoMovimiento, ['COMPRA', 'PRODUCCION', 'EMPAQUETADO', 'VENTA', 'AJUSTE_STOCK'], true)) {
         $where[] = "tipo_movimiento = :tipo_movimiento";
         $params['tipo_movimiento'] = $tipoMovimiento;
     }
@@ -305,7 +309,16 @@ function listarKardexGeneral()
     ";
 
     $movimientos = executeQuery($conectar, $sql, $params);
-
+    if (($tipoItem === 'PRODUCTO' || $tipoItem === '') && ($tipoMovimiento === '' || $tipoMovimiento === 'AJUSTE_STOCK')) {
+        $movimientosManuales = listarMovimientosManualesProducto($conectar, null, null, null, $mes, $anio);
+        if ($texto !== '') {
+            $lower = static fn(string $value): string => function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+            $busqueda = $lower($texto);
+            $movimientosManuales = array_values(array_filter($movimientosManuales, static fn($m) => str_contains($lower((string)$m['item_nombre']), $busqueda)));
+        }
+        $movimientos = array_merge($movimientos, $movimientosManuales);
+    }
+    conciliarSaldosMaterialesConStockActual($conectar, $movimientos);
     // ── Rellenar unidad_medida_id faltante, arrastrando la última unidad ────
     // conocida POR ÍTEM (aquí hay muchos ítems mezclados, a diferencia de
     // obtenerKardex donde todo el resultado es de un solo ítem).
@@ -361,6 +374,103 @@ function listarKardexGeneral()
         'movimientos' => $movimientos,
         'periodo'     => ['mes' => $mes, 'anio' => $anio],
     ]);
+}
+
+/** Agrega al Kardex las entradas/ajustes manuales guardados directamente en movimiento_inventario. */
+function listarMovimientosManualesProducto(PDO $conectar, ?int $productoId, ?string $fechaInicio, ?string $fechaFin, ?int $mes = null, ?int $anio = null): array
+{
+    $where = [
+        "jsonb_typeof(mi.js_venta_id) = 'array'",
+        "evento.item->>'tipo' IN ('ingreso_manual_producto', 'ajuste_conteo_producto')",
+    ];
+    $params = [];
+    if ($productoId !== null) { $where[] = 'mi.producto_id = :producto_id'; $params['producto_id'] = $productoId; }
+    if ($fechaInicio !== null && $fechaInicio !== '') { $where[] = 'mi.fecha >= CAST(:fecha_inicio AS date)'; $params['fecha_inicio'] = $fechaInicio; }
+    if ($fechaFin !== null && $fechaFin !== '') { $where[] = 'mi.fecha <= CAST(:fecha_fin AS date)'; $params['fecha_fin'] = $fechaFin; }
+    if ($mes !== null) { $where[] = 'EXTRACT(MONTH FROM mi.fecha) = :mes'; $params['mes'] = $mes; }
+    if ($anio !== null) { $where[] = 'EXTRACT(YEAR FROM mi.fecha) = :anio'; $params['anio'] = $anio; }
+
+    return executeQuery($conectar, "
+        SELECT mi.id AS movimiento_id,
+               mi.fecha,
+               'AJUSTE_STOCK'::text AS tipo_movimiento,
+               'PRODUCTO'::text AS tipo_item,
+               p.id AS item_id,
+               CONCAT_WS(' - ', p.codigo, p.descripcion) AS item_nombre,
+               NULL::integer AS produccion_id,
+               NULL::integer AS empaquetado_id,
+               NULL::integer AS venta_id,
+               p.unidad_venta_id AS unidad_medida_id,
+               CASE WHEN mi.tipo = 'ENTRADA' THEN mi.cantidad ELSE 0 END AS entrada,
+               CASE WHEN mi.tipo = 'SALIDA' THEN mi.cantidad ELSE 0 END AS salida,
+               mi.cantidad_posterior AS saldo,
+               NULL::text AS referencia,
+               evento.item->>'tipo' AS origen_manual
+        FROM movimiento_inventario mi
+        JOIN producto p ON p.id = mi.producto_id
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(mi.js_venta_id) = 'array' THEN mi.js_venta_id ELSE '[]'::jsonb END
+        ) AS evento(item)
+        WHERE " . implode(' AND ', $where) . "
+        ORDER BY mi.fecha, mi.id
+    ", $params);
+}
+
+/**
+ * Incorpora al saldo mostrado el stock base que existe en el catálogo de materiales
+ * pero no aparece en la vista histórica de movimientos. Se limita a MATERIALES:
+ * los productos tienen sus ajustes manuales registrados como movimientos propios.
+ */
+function conciliarSaldosMaterialesConStockActual(PDO $conectar, array &$movimientos): void
+{
+    $ids = [];
+    foreach ($movimientos as $movimiento) {
+        if (($movimiento['tipo_item'] ?? '') === 'MATERIAL' && (int)($movimiento['item_id'] ?? 0) > 0) {
+            $ids[(int)$movimiento['item_id']] = true;
+        }
+    }
+    if (!$ids) return;
+
+    $placeholders = [];
+    $params = [];
+    foreach (array_keys($ids) as $i => $id) {
+        $key = 'material' . $i;
+        $placeholders[] = ':' . $key;
+        $params[$key] = $id;
+    }
+    $stockActual = [];
+    foreach (executeQuery($conectar, 'SELECT id, COALESCE(stock_actual, 0) AS stock_actual FROM material WHERE id IN (' . implode(',', $placeholders) . ')', $params) as $fila) {
+        $stockActual[(int)$fila['id']] = (float)$fila['stock_actual'];
+    }
+
+    $ultimoSaldo = [];
+    $paramsSaldo = ['tipo_item' => 'MATERIAL'];
+    $marksSaldo = [];
+    foreach (array_keys($ids) as $i => $id) {
+        $key = 'saldo' . $i;
+        $marksSaldo[] = ':' . $key;
+        $paramsSaldo[$key] = $id;
+    }
+    foreach (executeQuery($conectar, "
+        SELECT DISTINCT ON (item_id) item_id, saldo
+        FROM movimientos
+        WHERE tipo_item = :tipo_item AND item_id IN (" . implode(',', $marksSaldo) . ")
+        ORDER BY item_id, fecha DESC, movimiento_id DESC
+    ", $paramsSaldo) as $fila) {
+        $ultimoSaldo[(int)$fila['item_id']] = (float)$fila['saldo'];
+    }
+
+    $desfase = [];
+    foreach ($stockActual as $id => $stock) {
+        $desfase[$id] = $stock - ($ultimoSaldo[$id] ?? 0.0);
+    }
+    foreach ($movimientos as &$movimiento) {
+        $id = (int)($movimiento['item_id'] ?? 0);
+        if (($movimiento['tipo_item'] ?? '') === 'MATERIAL' && isset($desfase[$id])) {
+            $movimiento['saldo'] = round((float)($movimiento['saldo'] ?? 0) + $desfase[$id], 2);
+        }
+    }
+    unset($movimiento);
 }
 
 // =============================================================================

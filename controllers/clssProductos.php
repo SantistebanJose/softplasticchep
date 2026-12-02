@@ -45,6 +45,7 @@ function controladorProductos(string $accion): void
         'REACTIVARPRODUCTO',
         'GUARDARCONFIGPRODUCTO',
         'GUARDARCONFIGARMADO',
+        'AGREGARSTOCKPRODUCTO',
         'AJUSTARSTOCKPRODUCTO',
     ];
 
@@ -92,6 +93,9 @@ function controladorProductos(string $accion): void
             break;
         case 'GUARDARCONFIGARMADO':
             guardarConfigArmadoProducto();
+            break;
+        case 'AGREGARSTOCKPRODUCTO':
+            agregarStockProducto();
             break;
         case 'AJUSTARSTOCKPRODUCTO':
             ajustarStockProducto();
@@ -303,24 +307,26 @@ function subirImagenProducto(): ?string
     return $subida['url'];
 }
 
-/** Ajusta conteo físico y límites de stock dejando el cambio en el kardex. */
-function ajustarStockProducto(): void
+/** Suma stock al producto y registra el ingreso en historial y kardex. */
+function agregarStockProducto(): void
 {
     $productoId = (int)($_POST['producto_id'] ?? 0);
-    $stockActualInput = trim((string)($_POST['stock'] ?? ''));
+    $cantidadInput = trim((string)($_POST['cantidad_ingreso'] ?? ''));
     $stockMinimoInput = trim((string)($_POST['stock_minimo'] ?? ''));
     $stockMaximoInput = trim((string)($_POST['stock_maximo'] ?? ''));
 
     if ($productoId <= 0) responder(false, 'Producto inválido.');
-    foreach (['stock' => $stockActualInput, 'stock_minimo' => $stockMinimoInput, 'stock_maximo' => $stockMaximoInput] as $campo => $valor) {
-        if ($valor === '' || !is_numeric($valor) || !is_finite((float)$valor) || (float)$valor < 0 || (float)$valor > 999999.99) {
-            responder(false, 'Ingresa cantidades válidas entre 0 y 999999.99.');
-        }
+    if ($cantidadInput === '' || !is_numeric($cantidadInput) || !is_finite((float)$cantidadInput) || (float)$cantidadInput <= 0 || (float)$cantidadInput > 999999.99) {
+        responder(false, 'La cantidad a ingresar debe ser mayor a cero y no superar 999999.99.');
+    }
+    foreach (['stock_minimo' => $stockMinimoInput, 'stock_maximo' => $stockMaximoInput] as $campo => $valor) {
+        if ($valor === '' || !is_numeric($valor) || !is_finite((float)$valor) || (float)$valor < 0 || (float)$valor > 999999.99) responder(false, 'Ingresa cantidades válidas entre 0 y 999999.99.');
     }
 
-    $stockNuevo = round((float)$stockActualInput, 2);
+    $cantidadIngreso = round((float)$cantidadInput, 2);
     $stockMinimo = round((float)$stockMinimoInput, 2);
     $stockMaximo = round((float)$stockMaximoInput, 2);
+    if ($cantidadIngreso <= 0) responder(false, 'La cantidad ingresada es menor a la precisión admitida para el stock (0.01).');
     if ($stockMaximo > 0 && $stockMaximo < $stockMinimo) {
         responder(false, 'El stock máximo debe ser mayor o igual al mínimo, o 0 para no definir máximo.');
     }
@@ -328,48 +334,146 @@ function ajustarStockProducto(): void
     $conectar = conectar_oll_BD();
     try {
         $conectar->beginTransaction();
-        $stmt = $conectar->prepare('SELECT id, stock FROM producto WHERE id = :id FOR UPDATE');
+        $stmt = $conectar->prepare('SELECT id, codigo, descripcion, stock, js_hs_stock FROM producto WHERE id = :id FOR UPDATE');
         $stmt->execute(['id' => $productoId]);
         $producto = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$producto) throw new RuntimeException('Producto no encontrado.');
 
         $stockAnterior = round((float)($producto['stock'] ?? 0), 2);
-        $diferencia = round($stockNuevo - $stockAnterior, 2);
+        $stockNuevo = round($stockAnterior + $cantidadIngreso, 2);
+        $historial = json_decode((string)($producto['js_hs_stock'] ?? '[]'), true);
+        if (!is_array($historial)) $historial = [];
+        $eventoHistorial = [
+            'tipo' => 'INGRESO_MANUAL',
+            'cantidad' => $cantidadIngreso,
+            'stock_anterior' => $stockAnterior,
+            'stock_posterior' => $stockNuevo,
+            'fecha' => date(DATE_ATOM),
+            'usuario_id' => (int)($_SESSION['usuario_id'] ?? 0),
+            'usuario' => (string)($_SESSION['nombre_usuario'] ?? $_SESSION['usuario'] ?? ''),
+        ];
+        $historial[] = $eventoHistorial;
         $actualizar = $conectar->prepare('
             UPDATE producto
-            SET stock = :stock, stock_minimo = :minimo, stock_maximo = :maximo, updated_at = NOW()
+            SET stock = :stock, stock_minimo = :minimo, stock_maximo = :maximo,
+                js_hs_stock = CAST(:historial AS jsonb), updated_at = NOW()
             WHERE id = :id
         ');
         $actualizar->execute([
             'stock' => $stockNuevo,
             'minimo' => $stockMinimo,
             'maximo' => $stockMaximo,
+            'historial' => json_encode($historial, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             'id' => $productoId,
         ]);
 
-        if (abs($diferencia) >= 0.005) {
-            $tipo = $diferencia > 0 ? 'ENTRADA' : 'SALIDA';
-            $movimiento = $conectar->prepare('
-                INSERT INTO movimiento_inventario
-                    (producto_id, fecha, tipo, es_traslado, cantidad, cantidad_anterior, cantidad_posterior, created_at)
-                VALUES
-                    (:producto_id, CURRENT_DATE, :tipo, FALSE, :cantidad, :anterior, :posterior, NOW())
-            ');
-            $movimiento->execute([
-                'producto_id' => $productoId,
-                'tipo' => $tipo,
-                'cantidad' => abs($diferencia),
-                'anterior' => $stockAnterior,
-                'posterior' => $stockNuevo,
-            ]);
-        }
+        $movimiento = $conectar->prepare('
+            INSERT INTO movimiento_inventario
+                (producto_id, empaquetado_id, fecha, tipo, es_traslado, cantidad, cantidad_anterior, cantidad_posterior, js_venta_id, created_at)
+            VALUES
+                (:producto_id, NULL, CURRENT_DATE, \'ENTRADA\', FALSE, :cantidad, :anterior, :posterior, CAST(:evento AS jsonb), NOW())
+        ');
+        $movimiento->execute([
+            'producto_id' => $productoId,
+            'cantidad' => $cantidadIngreso,
+            'anterior' => $stockAnterior,
+            'posterior' => $stockNuevo,
+            'evento' => json_encode([[
+                'tipo' => 'ingreso_manual_producto',
+                'cantidad' => $cantidadIngreso,
+                'stock_anterior' => $stockAnterior,
+                'stock_posterior' => $stockNuevo,
+                'fecha' => $eventoHistorial['fecha'],
+                'usuario_id' => $eventoHistorial['usuario_id'],
+                'usuario' => $eventoHistorial['usuario'],
+            ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
 
         $conectar->commit();
-        responder(true, 'Stock y límites actualizados correctamente.');
+        responder(true, 'Stock aumentado y movimiento registrado correctamente.', ['stock' => $stockNuevo, 'cantidad_ingreso' => $cantidadIngreso]);
     } catch (Throwable $e) {
         if ($conectar->inTransaction()) $conectar->rollBack();
-        error_log('Error ajustando stock de producto: ' . $e->getMessage());
-        responder(false, $e instanceof RuntimeException ? $e->getMessage() : 'No se pudo guardar el stock.');
+        error_log('Error agregando stock de producto: ' . $e->getMessage());
+        responder(false, $e instanceof RuntimeException ? $e->getMessage() : 'No se pudo agregar stock.');
+    }
+}
+
+/** Corrige el saldo según conteo físico y deja la diferencia trazada. */
+function ajustarStockProducto(): void
+{
+    $productoId = (int)($_POST['producto_id'] ?? 0);
+    $stockFinalInput = trim((string)($_POST['stock_final'] ?? ''));
+    if ($productoId <= 0) responder(false, 'Producto inválido.');
+    if ($stockFinalInput === '' || !is_numeric($stockFinalInput) || !is_finite((float)$stockFinalInput) || (float)$stockFinalInput < 0 || (float)$stockFinalInput > 999999.99) {
+        responder(false, 'Ingresa un conteo final válido entre 0 y 999999.99.');
+    }
+
+    $stockFinal = round((float)$stockFinalInput, 2);
+    $conectar = conectar_oll_BD();
+    try {
+        $conectar->beginTransaction();
+        $stmt = $conectar->prepare('SELECT id, stock, js_hs_stock FROM producto WHERE id = :id FOR UPDATE');
+        $stmt->execute(['id' => $productoId]);
+        $producto = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$producto) throw new RuntimeException('Producto no encontrado.');
+
+        $stockAnterior = round((float)($producto['stock'] ?? 0), 2);
+        $diferencia = round($stockFinal - $stockAnterior, 2);
+        if (abs($diferencia) < 0.005) {
+            $conectar->commit();
+            responder(true, 'El conteo coincide con el stock actual; no hubo cambios.', ['stock' => $stockAnterior]);
+        }
+
+        $historial = json_decode((string)($producto['js_hs_stock'] ?? '[]'), true);
+        if (!is_array($historial)) $historial = [];
+        $eventoHistorial = [
+            'tipo' => 'AJUSTE_CONTEO_FISICO',
+            'cantidad' => abs($diferencia),
+            'diferencia' => $diferencia,
+            'stock_anterior' => $stockAnterior,
+            'stock_posterior' => $stockFinal,
+            'fecha' => date(DATE_ATOM),
+            'usuario_id' => (int)($_SESSION['usuario_id'] ?? 0),
+            'usuario' => (string)($_SESSION['nombre_usuario'] ?? $_SESSION['usuario'] ?? ''),
+        ];
+        $historial[] = $eventoHistorial;
+        $actualizar = $conectar->prepare('UPDATE producto SET stock = :stock, js_hs_stock = CAST(:historial AS jsonb), updated_at = NOW() WHERE id = :id');
+        $actualizar->execute([
+            'stock' => $stockFinal,
+            'historial' => json_encode($historial, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'id' => $productoId,
+        ]);
+
+        $movimiento = $conectar->prepare('
+            INSERT INTO movimiento_inventario
+                (producto_id, empaquetado_id, fecha, tipo, es_traslado, cantidad, cantidad_anterior, cantidad_posterior, js_venta_id, created_at)
+            VALUES
+                (:producto_id, NULL, CURRENT_DATE, :tipo, FALSE, :cantidad, :anterior, :posterior, CAST(:evento AS jsonb), NOW())
+        ');
+        $movimiento->execute([
+            'producto_id' => $productoId,
+            'tipo' => $diferencia > 0 ? 'ENTRADA' : 'SALIDA',
+            'cantidad' => abs($diferencia),
+            'anterior' => $stockAnterior,
+            'posterior' => $stockFinal,
+            'evento' => json_encode([[
+                'tipo' => 'ajuste_conteo_producto',
+                'cantidad' => abs($diferencia),
+                'diferencia' => $diferencia,
+                'stock_anterior' => $stockAnterior,
+                'stock_posterior' => $stockFinal,
+                'fecha' => $eventoHistorial['fecha'],
+                'usuario_id' => $eventoHistorial['usuario_id'],
+                'usuario' => $eventoHistorial['usuario'],
+            ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        $conectar->commit();
+        responder(true, 'Conteo ajustado y diferencia registrada en el kardex.', ['stock' => $stockFinal, 'diferencia' => $diferencia]);
+    } catch (Throwable $e) {
+        if ($conectar->inTransaction()) $conectar->rollBack();
+        error_log('Error ajustando conteo de stock de producto: ' . $e->getMessage());
+        responder(false, $e instanceof RuntimeException ? $e->getMessage() : 'No se pudo ajustar el conteo de stock.');
     }
 }
 

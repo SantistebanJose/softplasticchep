@@ -141,6 +141,7 @@ include("header.php");
                     <option value="PRODUCCION">Producción</option>
                     <option value="EMPAQUETADO">Empaquetado</option>
                     <option value="VENTA">Venta</option>
+                    <option value="AJUSTE_STOCK">Ajuste de stock</option>
                 </select>
             </div>
             <div class="campo" style="flex:0 1 auto;">
@@ -203,6 +204,7 @@ include("header.php");
                 <option value="PRODUCCION">Producción</option>
                 <option value="EMPAQUETADO">Empaquetado</option>
                 <option value="VENTA">Venta</option>
+                <option value="AJUSTE_STOCK">Ajuste de stock</option>
             </select>
         </div>
 
@@ -404,6 +406,7 @@ const BADGE_MOVIMIENTO = {
     PRODUCCION:  'bg-primary',
     EMPAQUETADO: 'bg-info text-dark',
     VENTA:       'bg-danger',
+    AJUSTE_STOCK:'bg-warning text-dark',
 };
 
 function referenciaDe(m) {
@@ -411,6 +414,7 @@ function referenciaDe(m) {
     if (m.tipo_movimiento === 'PRODUCCION')  return `Producción #${m.produccion_id}`;
     if (m.tipo_movimiento === 'EMPAQUETADO') return `Empaquetado #${m.empaquetado_id}`;
     if (m.tipo_movimiento === 'VENTA')       return `Venta #${m.venta_id}`;
+    if (m.tipo_movimiento === 'AJUSTE_STOCK') return m.origen_manual === 'ingreso_manual_producto' ? 'Ingreso manual' : 'Ajuste por conteo físico';
     return '-';
 }
 

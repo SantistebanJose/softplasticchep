@@ -131,6 +131,7 @@ function controladorProduccion(string $accion): void
         'BUSCARLOTESMATERIAL',
         'BUSCARPRODUCTOSMOLDE',
         'BUSCARMOLDESPORPRODUCTO',
+        'OPCIONESREGULARIZACIONMOLDE',
     ];
 
     $accionesOperacion = [
@@ -143,6 +144,7 @@ function controladorProduccion(string $accion): void
         'FINALIZARCORRIDA',
         'ENVIARAENSAMBLAJE',
         'REANUDARPRODUCCION',
+        'REGULARIZARSTOCKMOLDE',
     ];
 
     $accionesSoloAdmin = [
@@ -259,6 +261,14 @@ function controladorProduccion(string $accion): void
 
         case 'BUSCARMOLDESPORPRODUCTO':
             buscarMoldesPorProducto((int) ($_POST['producto_id'] ?? 0));
+            break;
+
+        case 'OPCIONESREGULARIZACIONMOLDE':
+            opcionesRegularizacionStockMolde();
+            break;
+
+        case 'REGULARIZARSTOCKMOLDE':
+            regularizarStockMoldeParaEnsamblaje();
             break;
     }
 }
@@ -414,6 +424,244 @@ function buscarMoldesPorProducto(int $productoId)
     foreach ($result as &$molde) $molde['productos'] = json_decode($molde['productos'] ?? '[]', true) ?: [];
     unset($molde);
     responder(true, 'OK', ['moldes' => $result]);
+}
+
+/** Datos para registrar stock preexistente de un molde y dejarlo disponible en Ensamblaje. */
+function opcionesRegularizacionStockMolde(): void
+{
+    $conectar = conectar_oll_BD();
+    $moldeId = (int)($_POST['molde_id'] ?? 0);
+    if ($moldeId <= 0) responder(false, 'Molde inválido.');
+
+    $molde = executeQuery($conectar, "SELECT id, nombre FROM molde WHERE id = :id AND deleted_at IS NULL", ['id' => $moldeId]);
+    if (!$molde) responder(false, 'El molde no existe o está inactivo.');
+
+    $categorias = listarCategoriasStockMolde($conectar, $moldeId);
+    if (!$categorias) responder(false, 'Este molde no tiene categorías configuradas. Configúralas en Productos antes de regularizar stock.');
+    $colores = executeQuery($conectar, "SELECT id, nombre, rgb FROM color WHERE deleted_at IS NULL ORDER BY nombre", []);
+    $sucursales = executeQuery($conectar, "SELECT id, nombre FROM sucursal WHERE delete_at IS NULL ORDER BY nombre", []);
+    responder(true, 'OK', [
+        'molde' => $molde[0],
+        'categorias' => $categorias,
+        'colores' => $colores,
+        'sucursales' => $sucursales,
+    ]);
+}
+
+/** Categorías y unidades configuradas en los productos asociados a un molde. */
+function listarCategoriasStockMolde($conectar, int $moldeId): array
+{
+    return executeQuery($conectar, "
+        SELECT DISTINCT ON (cm.id)
+               cm.id, cm.nombre,
+               um.id AS unidad_medida_id,
+               UPPER(COALESCE(um.nombre_corto, x.item->>'salida_produccion')) AS unidad_medida
+        FROM molde m
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(m.js_producto, '[]'::jsonb)) rel
+        JOIN producto p ON p.id = NULLIF(rel->>'producto_id', '')::integer AND p.activo IS TRUE
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p.js_configuracion, '[]'::jsonb)) x(item)
+        JOIN categoria_material cm ON cm.id = NULLIF(x.item->>'categoria_material_id', '')::integer
+                                  AND cm.deleted_at IS NULL
+        LEFT JOIN unidad_medida um ON um.id = NULLIF(x.item->>'salida_produccion_unidad_medida_id', '')::integer
+        WHERE m.id = :molde_id
+          AND NULLIF(x.item->>'molde_id', '')::integer = m.id
+          AND NULLIF(x.item->>'salida_produccion_unidad_medida_id', '') IS NOT NULL
+        ORDER BY cm.id, p.id
+    ", ['molde_id' => $moldeId]);
+}
+
+/** Resuelve el producto técnico y unidad del molde para la categoría elegida. */
+function buscarProductoReferenciaMoldeStock($conectar, int $moldeId, int $categoriaId): ?array
+{
+    $rows = executeQuery($conectar, "
+        SELECT p.id AS producto_id, p.codigo, p.descripcion,
+               x.item AS configuracion,
+               um.id AS unidad_medida_id, um.nombre_corto AS unidad_medida,
+               NULLIF(x.item->>'categoria_material_id', '')::integer AS categoria_material_id
+        FROM molde m
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(m.js_producto, '[]'::jsonb)) rel
+        JOIN producto p ON p.id = NULLIF(rel->>'producto_id', '')::integer AND p.activo IS TRUE
+        LEFT JOIN LATERAL (
+            SELECT cfg.item
+            FROM jsonb_array_elements(COALESCE(p.js_configuracion, '[]'::jsonb)) cfg(item)
+            WHERE NULLIF(cfg.item->>'molde_id', '')::integer = m.id
+            LIMIT 1
+        ) x ON TRUE
+        LEFT JOIN unidad_medida um ON um.id = NULLIF(x.item->>'salida_produccion_unidad_medida_id', '')::integer
+        WHERE m.id = :molde_id
+          AND NULLIF(x.item->>'categoria_material_id', '')::integer = :categoria_id
+          AND NULLIF(x.item->>'salida_produccion_unidad_medida_id', '') IS NOT NULL
+        ORDER BY p.id
+        LIMIT 1
+    ", ['molde_id' => $moldeId, 'categoria_id' => $categoriaId]);
+    if (!$rows) return null;
+    $producto = $rows[0];
+    $producto['configuracion'] = is_array($producto['configuracion'])
+        ? $producto['configuracion']
+        : (json_decode((string)($producto['configuracion'] ?? ''), true) ?: []);
+    $producto['unidad_medida_id'] = (int)($producto['unidad_medida_id'] ?? $producto['configuracion']['salida_produccion_unidad_medida_id'] ?? 0);
+    $producto['unidad_medida'] = strtoupper(trim((string)($producto['unidad_medida'] ?? $producto['configuracion']['salida_produccion'] ?? '')));
+    $producto['categoria_material_id'] = (int)($producto['categoria_material_id'] ?? 0) ?: null;
+    return $producto;
+}
+
+/**
+ * Regulariza producción que ya existía: no registra ni descuenta materiales.
+ * Crea un pase de producción trazable por producto/color/unidad y lo deja
+ * como origen pendiente para que Ensamblaje pueda consumirlo.
+ */
+function regularizarStockMoldeParaEnsamblaje(): void
+{
+    $moldeId = (int)($_POST['molde_id'] ?? 0);
+    $categoriaMaterialId = (int)($_POST['categoria_material_id'] ?? 0);
+    $colorId = (int)($_POST['color_id'] ?? 0);
+    $sucursalId = (int)($_POST['sucursal_id'] ?? 0);
+    $cantidadRaw = trim((string)($_POST['cantidad'] ?? ''));
+    if ($moldeId <= 0 || $categoriaMaterialId <= 0 || $colorId <= 0 || $sucursalId <= 0) {
+        responder(false, 'Selecciona molde, categoría, color y sucursal.');
+    }
+    if ($cantidadRaw === '' || !is_numeric($cantidadRaw) || !is_finite((float)$cantidadRaw) || (float)$cantidadRaw <= 0 || (float)$cantidadRaw > 999999999) {
+        responder(false, 'Ingresa una cantidad mayor a cero y dentro del límite del stock del molde.');
+    }
+    $cantidad = round((float)$cantidadRaw, 4);
+    if ($cantidad <= 0) responder(false, 'La cantidad es menor a la precisión admitida.');
+
+    $conectar = conectar_oll_BD();
+    $conectar->beginTransaction();
+    try {
+        $molde = executeQuery($conectar, "SELECT id, nombre, js_producto, stock_actual, js_hs_stock FROM molde WHERE id = :id AND deleted_at IS NULL FOR UPDATE", ['id' => $moldeId]);
+        if (!$molde) throw new RuntimeException('El molde no existe o está inactivo.');
+        $producto = buscarProductoReferenciaMoldeStock($conectar, $moldeId, $categoriaMaterialId);
+        if (!$producto) throw new RuntimeException('La categoría elegida no está configurada para este molde con una unidad de salida válida. Revísala en Productos.');
+        $unidadId = (int)($producto['unidad_medida_id'] ?? 0);
+        $unidadCodigo = strtoupper(trim((string)($producto['unidad_medida'] ?? '')));
+        if ($unidadId <= 0 || $unidadCodigo === '') {
+            throw new RuntimeException('Configura primero la unidad de salida en Productos para este molde.');
+        }
+        $productoReferenciaId = (int)($producto['producto_id'] ?? 0);
+        if ($productoReferenciaId <= 0) {
+            throw new RuntimeException('El molde no tiene un producto asociado válido para registrar la producción.');
+        }
+        if ($unidadCodigo !== 'KG' && floor($cantidad) != $cantidad) {
+            throw new RuntimeException("La cantidad debe ser entera para la unidad configurada ($unidadCodigo).");
+        }
+        $color = executeQuery($conectar, "SELECT id, nombre, rgb FROM color WHERE id = :id AND deleted_at IS NULL", ['id' => $colorId]);
+        if (!$color) throw new RuntimeException('El color seleccionado no existe o está inactivo.');
+        $categoria = executeQuery($conectar, "SELECT id, nombre FROM categoria_material WHERE id = :id AND deleted_at IS NULL", ['id' => $categoriaMaterialId]);
+        if (!$categoria) throw new RuntimeException('La categoría seleccionada no existe o está inactiva.');
+        $sucursal = executeQuery($conectar, "SELECT id FROM sucursal WHERE id = :id AND delete_at IS NULL", ['id' => $sucursalId]);
+        if (!$sucursal) throw new RuntimeException('La sucursal seleccionada no existe o está inactiva.');
+
+        $config = $producto['configuracion'];
+        $config['salida_produccion_unidad_medida_id'] = $unidadId;
+        $config['salida_produccion'] = $unidadCodigo;
+        $config['color_id'] = $colorId;
+        $config['color'] = $color[0]['nombre'];
+        $config['color_rgb'] = $color[0]['rgb'];
+        $config['categoria_material_id'] = $categoriaMaterialId;
+        $config['categoria_material'] = $categoria[0]['nombre'];
+        $ahora = date('Y-m-d H:i:s');
+        $unicoMoldeProducto = $moldeId . '-' . $productoReferenciaId;
+        $etiquetaMoldeProducto = $molde[0]['nombre'] . ' — ' . $producto['descripcion'];
+        $salida = [
+            'pasada' => 1,
+            'cantidad' => $cantidad,
+            'cantidad_kg' => $cantidad,
+            'unidad' => $unidadCodigo,
+            'fecha' => $ahora,
+            'destino_ensamblaje' => 'local',
+            'origen_regularizacion' => true,
+            'color_id' => $colorId,
+            'color' => $color[0]['nombre'],
+            'categoria_material_id' => $categoriaMaterialId,
+            'categoria_material' => $categoria[0]['nombre'],
+        ];
+        $eventoRegularizacion = [
+            'tipo' => 'REGULARIZACION_STOCK_MOLDE',
+            'fecha' => $ahora,
+            'molde_id' => $moldeId,
+            'molde' => $molde[0]['nombre'],
+            'producto_id' => $productoReferenciaId,
+            'producto' => trim(($producto['codigo'] ?? '') . ' — ' . $producto['descripcion']),
+            'color_id' => $colorId,
+            'color' => $color[0]['nombre'],
+            'categoria_material_id' => $categoriaMaterialId,
+            'categoria_material' => $categoria[0]['nombre'],
+            'cantidad' => $cantidad,
+            'unidad_medida_id' => $unidadId,
+            'unidad_medida' => $unidadCodigo,
+            'sucursal_id' => $sucursalId,
+            'usuario_id' => (int)($_SESSION['usuario_id'] ?? 0),
+            'usuario' => (string)($_SESSION['nombre_usuario'] ?? 'Usuario'),
+        ];
+        $cambios = [[
+            'campo' => 'Stock regularizado para Ensamblaje',
+            'valor_antes' => '(sin registrar)',
+            'valor_despues' => $cantidad . ' ' . $unidadCodigo . ' — ' . $color[0]['nombre'],
+        ]];
+        $auditoria = array_merge(obtenerMovimientoSesion('regularizar_stock_molde', $cambios), $eventoRegularizacion);
+        $jsonAuditoria = json_encode($auditoria, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $jsonConfig = json_encode($config, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $jsonSalida = json_encode([$salida], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+        $insertado = executeQuery($conectar, "
+            INSERT INTO produccion (
+                operario_id, maquina_id, molde_id, color_id, cantidad,
+                categoria_material_id, sucursal, unico_molde_producto, molde_producto,
+                fecha, fecha_hora_inicio, fecha_hora_fin, observaciones,
+                cantidad_producida_kg, js_configuracion_moment, js_operarios,
+                js_cantidades_salientes, completo, pases_finalizados,
+                enviado_ensamblaje, fecha_envio_ensamblaje,
+                created_at, updated_at, js_session, js_historial
+            ) VALUES (
+                NULL, NULL, :molde_id, :color_id, 0,
+                :categoria_id, :sucursal_id, :unico, :molde_producto,
+                CURRENT_DATE, NOW(), NOW(), :observaciones,
+                :cantidad, CAST(:config AS jsonb), '[]'::jsonb,
+                CAST(:salidas AS jsonb), TRUE, TRUE,
+                TRUE, NOW(), NOW(), NOW(), CAST(:session AS jsonb), CAST(:historial AS jsonb)
+            ) RETURNING id
+        ", [
+            'molde_id' => $moldeId,
+            'color_id' => $colorId,
+            'categoria_id' => $categoriaMaterialId,
+            'sucursal_id' => $sucursalId,
+            'unico' => $unicoMoldeProducto,
+            'molde_producto' => $etiquetaMoldeProducto,
+            'observaciones' => 'Regularización de stock preexistente; no consumió materiales.',
+            'cantidad' => $cantidad,
+            'config' => $jsonConfig,
+            'salidas' => $jsonSalida,
+            'session' => $jsonAuditoria,
+            'historial' => json_encode([$auditoria], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        ]);
+        $produccionId = (int)($insertado[0]['id'] ?? 0);
+        if ($produccionId <= 0) throw new RuntimeException('No se pudo registrar el stock disponible.');
+
+        $ensamblajeId = registrarProduccionEnEnsamblajePendiente($conectar, $produccionId, $cantidad, 1, $unidadCodigo);
+        $historialMolde = json_decode((string)($molde[0]['js_hs_stock'] ?? '[]'), true);
+        if (!is_array($historialMolde)) $historialMolde = [];
+        $eventoRegularizacion['produccion_id'] = $produccionId;
+        $eventoRegularizacion['ensamblaje_pendiente_id'] = $ensamblajeId;
+        $historialMolde[] = $eventoRegularizacion;
+        executeNonQuery($conectar, "
+            UPDATE molde SET js_hs_stock = CAST(:historial AS jsonb), update_at = NOW()
+            WHERE id = :id
+        ", [
+            'historial' => json_encode($historialMolde, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            'id' => $moldeId,
+        ]);
+
+        $conectar->commit();
+        responder(true, 'Stock regularizado y disponible para Ensamblaje. No se descontaron materiales.', [
+            'produccion_id' => $produccionId,
+            'ensamblaje_id' => $ensamblajeId,
+        ]);
+    } catch (Throwable $e) {
+        if ($conectar->inTransaction()) $conectar->rollBack();
+        if ($e instanceof RuntimeException) responder(false, $e->getMessage());
+        throw $e;
+    }
 }
 
 // Catálogo de materiales para el "menú" de tarjetas del modal. Trae también
@@ -947,7 +1195,10 @@ function listarProducciones()
         SELECT
             pd.id, pd.operario_id, pd.js_operarios, pd.maquina_id, pd.molde_id,
             pd.color_id, pd.categoria_material_id, pd.sucursal,
-            " . cantidadMaterialRealKgSql('pd') . " AS cantidad,
+            CASE WHEN pd.js_session->>'tipo' = 'REGULARIZACION_STOCK_MOLDE'
+                 THEN COALESCE(pd.cantidad_producida_kg, 0)
+                 ELSE " . cantidadMaterialRealKgSql('pd') . " END AS cantidad,
+            (pd.js_session->>'tipo' = 'REGULARIZACION_STOCK_MOLDE') AS regularizacion_stock_molde,
             CONCAT(LPAD(pd.id::varchar, 10, '0'), '-', LPAD(pd.sucursal::varchar, 5, '0'), '-', LPAD(pd.molde_id::varchar, 5, '0')) AS sticker_unico,
             CONCAT(pd.id, '/', pd.sucursal, '/', pd.molde_id) AS codigo_escribir_cinta,
             pd.fecha, pd.fecha_hora_inicio, pd.fecha_hora_fin,
@@ -1070,7 +1321,9 @@ function listarProducciones()
                 ? in_array($idSesionOperario, $idsTurnoActual, true)
                 : ((int)($fila['operario_id'] ?? 0) === $idSesionOperario
                     || in_array($idSesionOperario, $idsHistoricos, true));
-            $fila['puede_gestionar'] = empty($_SESSION['operario_id']) || $puedeOperarTurno;
+            $fila['regularizacion_stock_molde'] = in_array($fila['regularizacion_stock_molde'] ?? null, [true, 1, '1', 't', 'true'], true);
+            $fila['puede_gestionar'] = (empty($_SESSION['operario_id']) || $puedeOperarTurno)
+                && !$fila['regularizacion_stock_molde'];
             // Una pausa queda disponible para que cualquier operario activo
             // pueda asumirla; al reanudar, solo el turno nuevo podrá avanzar.
             $fila['puede_reanudar'] = empty($_SESSION['operario_id']) || !empty($fila['detenido_fecha']);
@@ -1477,6 +1730,12 @@ function guardarProduccion()
     $conectar = conectar_oll_BD();
 
     $id = intval($_POST['id'] ?? 0);
+    if ($id > 0) {
+        $regularizada = executeQuery($conectar, "SELECT js_session->>'tipo' AS tipo FROM produccion WHERE id = :id", ['id' => $id]);
+        if (($regularizada[0]['tipo'] ?? '') === 'REGULARIZACION_STOCK_MOLDE') {
+            responder(false, 'Este registro es una regularización de stock; no se edita como una producción normal.');
+        }
+    }
 
     // Lista de operarios participantes. En tablet se incluye siempre al
     // usuario de sesión y también los adicionales seleccionados; en admin se
@@ -2119,8 +2378,9 @@ function eliminarProduccion()
     verificarPropietarioOperario($conectar, $id);
     verificarNoEnviadoParaOperario($conectar, $id);
 
-    $existe = executeQuery($conectar, "SELECT id, deleted_at FROM produccion WHERE id = :id", ['id' => $id]);
+    $existe = executeQuery($conectar, "SELECT id, deleted_at, js_session->>'tipo' AS tipo FROM produccion WHERE id = :id", ['id' => $id]);
     if (empty($existe)) responder(false, 'Registro de producción no encontrado.');
+    if (($existe[0]['tipo'] ?? '') === 'REGULARIZACION_STOCK_MOLDE') responder(false, 'No se puede desactivar una regularización desde Producción porque podría estar consumida en Ensamblaje.');
     if (!empty($existe[0]['deleted_at'])) responder(false, 'Este registro ya estaba inactivo.');
 
     $conectar->beginTransaction();
@@ -2181,8 +2441,9 @@ function reactivarProduccion()
     $id = intval($_POST['id'] ?? 0);
     if (!$id) responder(false, 'ID inválido.');
 
-    $existe = executeQuery($conectar, "SELECT id, deleted_at FROM produccion WHERE id = :id", ['id' => $id]);
+    $existe = executeQuery($conectar, "SELECT id, deleted_at, js_session->>'tipo' AS tipo FROM produccion WHERE id = :id", ['id' => $id]);
     if (empty($existe)) responder(false, 'Registro de producción no encontrado.');
+    if (($existe[0]['tipo'] ?? '') === 'REGULARIZACION_STOCK_MOLDE') responder(false, 'No se puede reactivar una regularización desde Producción; registra el ajuste desde Moldes.');
     if (empty($existe[0]['deleted_at'])) responder(false, 'Este registro ya estaba activo.');
 
     $conectar->beginTransaction();
