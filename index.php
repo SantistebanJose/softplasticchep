@@ -127,7 +127,7 @@ window.addEventListener('load', function () {
 .dash-shortcut-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .dash-shortcut{min-height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;border-radius:12px;color:#fff;text-decoration:none;font-weight:750;text-align:center;box-shadow:0 3px 8px rgba(15,23,42,.12);transition:transform .15s,filter .15s}
 .dash-shortcut:hover{transform:translateY(-2px);filter:brightness(1.05);color:#fff}
-.dash-shortcut i{font-size:1.35rem}.dash-shortcut.venta{background:#1671dc}.dash-shortcut.productos{background:#0f766e}.dash-shortcut.moldes{background:#7c3aed}.dash-shortcut.produccion{background:#1740b8}.dash-shortcut.ensamblaje{background:#26364f}.dash-shortcut.empaquetado{background:#b87908}.dash-shortcut.stock{background:#16885e}.dash-shortcut.externos{background:#7043c1}
+.dash-shortcut i{font-size:1.35rem}.dash-shortcut.venta{background:#1671dc}.dash-shortcut.productos{background:#0f766e}.dash-shortcut.moldes{background:#7c3aed}.dash-shortcut.pagos{background:#0f766e}.dash-shortcut.produccion{background:#1740b8}.dash-shortcut.ensamblaje{background:#26364f}.dash-shortcut.empaquetado{background:#b87908}.dash-shortcut.stock{background:#16885e}.dash-shortcut.externos{background:#7043c1}
 .dash-stock-table{width:100%;border-collapse:collapse}.dash-stock-table th,.dash-stock-table td{padding:9px 10px;border-bottom:1px solid #edf0f5;text-align:left}.dash-stock-table th{font-size:.74rem;color:#64748b;text-transform:uppercase}.dash-stock-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dash-empty{text-align:center;color:#64748b;padding:20px!important}
 .dash-quick-head{font-weight:750;color:#14213d;margin:0 0 10px}
@@ -161,6 +161,7 @@ window.addEventListener('load', function () {
         <?php if ($puedeVerVentasDashboard): ?><a class="dash-shortcut venta" href="puntoVenta.php"><i class="fa-solid fa-cash-register"></i><span>Venta rápida</span></a><?php endif; ?>
         <a class="dash-shortcut productos" href="productos.php"><i class="fa-solid fa-boxes-stacked"></i><span>Productos</span></a>
         <a class="dash-shortcut moldes" href="moldes.php"><i class="fa-solid fa-shapes"></i><span>Moldes</span></a>
+        <?php if ($puedeVerAdminDashboard): ?><a class="dash-shortcut pagos" href="catalogo_pagos.php"><i class="fa-solid fa-wallet"></i><span>Medios y cuentas de pago</span></a><?php endif; ?>
         <a class="dash-shortcut produccion" href="produccion.php"><i class="fa-solid fa-industry"></i><span>Registrar producción</span></a>
         <a class="dash-shortcut ensamblaje" href="ensamblaje.php"><i class="fa-solid fa-puzzle-piece"></i><span>Registrar ensamblaje</span></a>
         <a class="dash-shortcut empaquetado" href="empaquetado.php"><i class="fa-solid fa-box-open"></i><span>Registrar empaquetado</span></a>

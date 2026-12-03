@@ -40,9 +40,9 @@ $esAdminPV = strtoupper(trim((string)($_SESSION['rol_usuario'] ?? ''))) === 'ADM
 .pv-moneda-venta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .pv-moneda-venta small{grid-column:1/-1}
 .pv-pagos{container-type:inline-size}
-.pv-pago-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,.8fr) 40px;grid-template-areas:"medio cuenta monto eliminar" "referencia referencia referencia referencia";gap:8px;align-items:center;margin-top:8px}
+.pv-pago-row{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,.9fr) minmax(0,1.2fr) minmax(0,.75fr) 40px;grid-template-areas:"medio forma cuenta monto eliminar" "referencia referencia referencia referencia eliminar";gap:8px;align-items:center;margin-top:8px}
 .pv-pago-row.sin-cuenta{grid-template-columns:minmax(0,1fr) minmax(0,.8fr) 40px;grid-template-areas:"medio monto eliminar"}
-.pv-pago-row .pv-medio{grid-area:medio}.pv-pago-row .pv-cuenta-select{grid-area:cuenta}.pv-pago-row .pv-monto{grid-area:monto}.pv-pago-row .pv-referencia{grid-area:referencia}.pv-pago-row>button{grid-area:eliminar;width:40px;padding:.375rem}
+.pv-pago-row .pv-medio{grid-area:medio}.pv-pago-row .pv-forma{grid-area:forma}.pv-pago-row .pv-cuenta-select{grid-area:cuenta}.pv-pago-row .pv-monto{grid-area:monto}.pv-pago-row .pv-referencia{grid-area:referencia}.pv-pago-row>button{grid-area:eliminar;width:40px;padding:.375rem}
 .pv-pago-row input,.pv-pago-row select{min-width:0;min-height:42px}
 .pv-pago-row .pv-receptor-note{grid-column:1/-1;line-height:1.3}
 .pv-pagos-total{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid #e5eaf2;margin-top:12px;padding-top:10px;font-size:.9rem}
@@ -50,7 +50,7 @@ $esAdminPV = strtoupper(trim((string)($_SESSION['rol_usuario'] ?? ''))) === 'ADM
 @container (max-width:520px){
     .pv-pagos{padding:10px}
     .pv-moneda-venta{grid-template-columns:1fr}
-    .pv-pago-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;grid-template-areas:"medio monto eliminar" "cuenta cuenta cuenta" "referencia referencia referencia"}
+    .pv-pago-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 40px;grid-template-areas:"medio forma eliminar" "cuenta cuenta cuenta" "monto monto monto" "referencia referencia referencia"}
     .pv-pago-row.sin-cuenta{grid-template-areas:"medio monto eliminar"}
     .pc-venta-carrito-sticky .pc-table-wrap{overflow:visible}
     .pc-venta-carrito-sticky .pc-table{width:100%;min-width:0}
@@ -121,33 +121,12 @@ $esAdminPV = strtoupper(trim((string)($_SESSION['rol_usuario'] ?? ''))) === 'ADM
 </div>
 
 <?php if ($esAdminPV): ?>
-<div class="modal fade" id="modalCuentasReceptorasPV" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title">Administrar cuentas receptoras</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-      </div>
-      <div class="modal-body">
-        <p class="text-muted small">Estas cuentas se usan para depósitos y transferencias. Puedes cambiar el nombre sin afectar los pagos registrados.</p>
-        <form id="formCuentaReceptoraPV" class="border rounded p-3 mb-3">
-          <input type="hidden" id="pv_cuenta_id">
-          <label class="form-label fw-semibold" for="pv_cuenta_nombre">Nombre de la cuenta</label>
-          <div class="input-group">
-            <input type="text" class="form-control" id="pv_cuenta_nombre" maxlength="100" placeholder="Ej. Cuenta empresa - BCP" required>
-            <button type="submit" class="btn btn-primary" id="pv_cuenta_guardar">Agregar</button>
-          </div>
-          <button type="button" class="btn btn-sm btn-link px-0 d-none" id="pv_cuenta_cancelar" onclick="cancelarEdicionCuentaPV()">Cancelar edición</button>
-        </form>
-        <div class="table-responsive">
-          <table class="table table-sm align-middle mb-0">
-            <thead><tr><th>Cuenta</th><th class="text-end">Acción</th></tr></thead>
-            <tbody id="pv_cuentas_tbody"><tr><td colspan="2" class="text-muted">Cargando cuentas...</td></tr></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </div>
+<div class="modal fade" id="modalCatalogoCuentasPagoPV" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><div><h5 class="modal-title">Cuentas de pago disponibles</h5><small class="text-muted">Cuentas activas configuradas para Punto de Venta.</small></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+    <div class="modal-body"><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Medio</th><th>Forma</th><th>Cuenta</th><th>Titular</th><th>Moneda</th></tr></thead><tbody id="pv_cuentas_tbody"><tr><td colspan="5" class="text-muted">Cargando cuentas...</td></tr></tbody></table></div></div>
+    <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button></div>
+  </div></div>
 </div>
 <?php endif; ?>
 
@@ -215,7 +194,7 @@ $esAdminPV = strtoupper(trim((string)($_SESSION['rol_usuario'] ?? ''))) === 'ADM
                     <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
                         <strong>Forma de pago *</strong>
                         <?php if ($esAdminPV): ?>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="gestionarCuentasReceptorasPV()"><i class="fa-solid fa-wallet"></i> Administrar cuentas</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="gestionarCuentasPagoPV()"><i class="fa-solid fa-wallet"></i> Cuentas configuradas</button>
                         <?php endif; ?>
                     </div>
                     <div id="pv_pagos_lista"></div>
@@ -245,7 +224,7 @@ let monedaVentaPV = 'PEN';
 let tasaCambioVentaPV = 1;
 let tipoCambioOficialVentaPV = null;
 const modalClientePV = new bootstrap.Modal(document.getElementById('modalClientePV'));
-const elementoModalCuentasPV = document.getElementById('modalCuentasReceptorasPV');
+const elementoModalCuentasPV = document.getElementById('modalCatalogoCuentasPagoPV');
 const modalCuentasPV = elementoModalCuentasPV ? new bootstrap.Modal(elementoModalCuentasPV) : null;
 
 async function llamarVenta(accion, params = {}) {
@@ -545,47 +524,52 @@ async function cargarGridProductos(texto) {
 let carritoVenta = [];
 let contadorCarrito = 0;
 let vendedoresPV = [];
+let mediosPagoPV = [];
+let formasPagoPV = [];
 let cuentasPV = [];
 let errorVendedoresPV = '';
-let errorCuentasPV = '';
-let pagosPV = [{ uid: 1, medio_pago: 'efectivo', cuenta_receptora_id: '', monto: 0, referencia: '', automatico: true }];
+let errorCatalogosPagoPV = '';
+let pagosPV = [{ uid: 1, medio_pago_id: '', forma_pago_id: '', cuenta_pago_id: '', monto: 0, referencia: '', automatico: true }];
 let contadorPagoPV = 1;
 
-const MEDIOS_PAGO_PV = {
-    efectivo: 'Efectivo', deposito: 'Depósito', transferencia: 'Transferencia', yape: 'Yape', plin: 'Plin'
-};
+function monedaDeCuentaPV(cuenta) { return String(cuenta.moneda_codigo || 'PEN').toUpperCase(); }
+function formasDeMedioPV(medioId) { return formasPagoPV.filter(forma => Number(forma.medio_pago_id) === Number(medioId)); }
+function cuentasDeFormaPV(formaId) { return cuentasPV.filter(cuenta => Number(cuenta.forma_pago_id) === Number(formaId) && monedaDeCuentaPV(cuenta) === monedaVentaPV); }
 
 async function cargarCatalogosPagoPV() {
     const vendedorSelect = document.getElementById('pv_vendedor');
-    const [resultadoVendedores, resultadoCuentas] = await Promise.allSettled([
-        llamarVenta('LISTARVENDEDORESVENTA'),
-        llamarVenta('LISTARCUENTASRECEPTORAS')
+    const [resultadoVendedores, resultadoCatalogos] = await Promise.allSettled([
+        llamarVenta('LISTARVENDEDORESVENTA'), llamarVenta('LISTARCATALOGOSPAGO')
     ]);
-
     const jsonVendedores = resultadoVendedores.status === 'fulfilled' ? resultadoVendedores.value : null;
-    const jsonCuentas = resultadoCuentas.status === 'fulfilled' ? resultadoCuentas.value : null;
+    const jsonCatalogos = resultadoCatalogos.status === 'fulfilled' ? resultadoCatalogos.value : null;
     errorVendedoresPV = resultadoVendedores.status === 'rejected'
         ? resultadoVendedores.reason?.message || 'No se pudieron cargar los vendedores.'
         : (!jsonVendedores?.success ? jsonVendedores?.message || 'No se pudieron cargar los vendedores.' : '');
-    errorCuentasPV = resultadoCuentas.status === 'rejected'
-        ? resultadoCuentas.reason?.message || 'No se pudieron cargar las cuentas receptoras.'
-        : (!jsonCuentas?.success ? jsonCuentas?.message || 'No se pudieron cargar las cuentas receptoras.' : '');
-
+    errorCatalogosPagoPV = resultadoCatalogos.status === 'rejected'
+        ? resultadoCatalogos.reason?.message || 'No se pudieron cargar las formas y cuentas de pago.'
+        : (!jsonCatalogos?.success ? jsonCatalogos?.message || 'No se pudieron cargar las formas y cuentas de pago.' : '');
     vendedoresPV = errorVendedoresPV ? [] : (jsonVendedores.vendedores || []);
-    cuentasPV = errorCuentasPV ? [] : (jsonCuentas.cuentas || []);
+    mediosPagoPV = errorCatalogosPagoPV ? [] : (jsonCatalogos.medios || []);
+    formasPagoPV = errorCatalogosPagoPV ? [] : (jsonCatalogos.formas || []);
+    cuentasPV = errorCatalogosPagoPV ? [] : (jsonCatalogos.cuentas || []);
     vendedorSelect.innerHTML = errorVendedoresPV
         ? '<option value="">No se pudieron cargar los vendedores</option>'
-        : '<option value="">Selecciona un vendedor</option>' + vendedoresPV.map(v =>
-            `<option value="${Number(v.id)}">${escaparHtmlPV(v.nombre_completo)}</option>`
-        ).join('');
+        : '<option value="">Selecciona un vendedor</option>' + vendedoresPV.map(v => `<option value="${Number(v.id)}">${escaparHtmlPV(v.nombre_completo)}</option>`).join('');
     if (!errorVendedoresPV && vendedoresPV.some(v => Number(v.id) === USUARIO_ID_ACTUAL_PV)) vendedorSelect.value = String(USUARIO_ID_ACTUAL_PV);
     if (!errorVendedoresPV && !vendedoresPV.length) vendedorSelect.innerHTML = '<option value="">No hay usuarios habilitados como vendedores</option>';
     document.getElementById('pv_vendedor_error').textContent = errorVendedoresPV ? `No se pudieron cargar los vendedores: ${errorVendedoresPV}` : '';
+    const efectivo = mediosPagoPV.find(m => String(m.nombre).trim().toUpperCase() === 'EFECTIVO') || mediosPagoPV[0];
+    if (efectivo && pagosPV[0] && !pagosPV[0].medio_pago_id) {
+        pagosPV[0].medio_pago_id = Number(efectivo.id);
+        const forma = formasDeMedioPV(efectivo.id).find(f => String(f.nombre).trim().toUpperCase() === 'EFECTIVO') || formasDeMedioPV(efectivo.id)[0];
+        pagosPV[0].forma_pago_id = forma ? Number(forma.id) : '';
+        const cuenta = forma ? cuentasDeFormaPV(forma.id)[0] : null;
+        pagosPV[0].cuenta_pago_id = cuentasDeFormaPV(forma?.id).length === 1 && cuenta ? Number(cuenta.id) : '';
+    }
     renderPagosPV();
     actualizarResumenPagosPV();
-}
-
-function totalCarritoPV() {
+}function totalCarritoPV() {
     return carritoVenta.reduce((suma, item) => suma + Number(item.cantidad) * Number(item.precio), 0);
 }
 
@@ -597,50 +581,34 @@ function totalCobroPV() {
 function renderPagosPV() {
     const contenedor = document.getElementById('pv_pagos_lista');
     if (!contenedor) return;
-    const opcionesCuentasDeposito = '<option value="">Selecciona cuenta receptora</option>' + cuentasPV.map(c =>
-        `<option value="${Number(c.id)}">${escaparHtmlPV(c.nombre)}</option>`
-    ).join('');
-    const opcionesCuentasDigital = '<option value="">Billetera del vendedor</option>' + cuentasPV.map(c =>
-        `<option value="${Number(c.id)}">${escaparHtmlPV(c.nombre)}</option>`
-    ).join('');
     contenedor.innerHTML = pagosPV.map(pago => {
-        const requiereCuenta = ['deposito', 'transferencia'].includes(pago.medio_pago);
-        const esDigital = ['yape', 'plin'].includes(pago.medio_pago);
-        const permiteDestinoCuenta = requiereCuenta || esDigital;
-        const vendedorSeleccionado = vendedoresPV.find(v => Number(v.id) === Number(document.getElementById('pv_vendedor').value));
-        const cuentaSeleccionada = cuentasPV.find(c => Number(c.id) === Number(pago.cuenta_receptora_id));
-        const opcionesMedios = Object.entries(MEDIOS_PAGO_PV).map(([valor, texto]) =>
-            `<option value="${valor}" ${pago.medio_pago === valor ? 'selected' : ''}>${texto}</option>`
-        ).join('');
-        const notaDestinoDigital = cuentaSeleccionada
-            ? `Se recibirá en la cuenta de la empresa: ${escaparHtmlPV(cuentaSeleccionada.nombre)}`
-            : `Se abonará al vendedor: ${escaparHtmlPV(vendedorSeleccionado?.nombre_completo || 'selecciona un vendedor')}`;
-        return `<div class="pv-pago-row ${permiteDestinoCuenta ? '' : 'sin-cuenta'}" data-pago="${pago.uid}">
-            <select class="form-select pv-medio" aria-label="Medio de pago">${opcionesMedios}</select>
-            ${permiteDestinoCuenta ? `<select class="form-select pv-cuenta-select" aria-label="${esDigital ? 'Destino de billetera digital' : 'Cuenta receptora'}">${esDigital ? opcionesCuentasDigital : opcionesCuentasDeposito}</select>` : ''}
-            <input class="form-control pv-monto" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Monto ${monedaVentaPV}" value="${pago.monto ? Number(pago.monto).toFixed(2) : ''}" aria-label="Monto en ${monedaVentaPV}">
+        const medios = mediosPagoPV.map(m => `<option value="${Number(m.id)}" ${Number(pago.medio_pago_id) === Number(m.id) ? 'selected' : ''}>${escaparHtmlPV(m.nombre)}</option>`).join('');
+        const formas = formasDeMedioPV(pago.medio_pago_id);
+        if (!formas.some(f => Number(f.id) === Number(pago.forma_pago_id))) {
+            pago.forma_pago_id = formas[0] ? Number(formas[0].id) : '';
+            pago.cuenta_pago_id = '';
+        }
+        const cuentas = cuentasDeFormaPV(pago.forma_pago_id);
+        if (!cuentas.some(c => Number(c.id) === Number(pago.cuenta_pago_id))) {
+            pago.cuenta_pago_id = cuentas.length === 1 ? Number(cuentas[0].id) : '';
+        }
+        return `<div class="pv-pago-row" data-pago="${pago.uid}">
+            <select class="form-select pv-medio" aria-label="Medio de pago" required>${medios || '<option value="">No hay medios configurados</option>'}</select>
+            <select class="form-select pv-forma" aria-label="Forma de pago" required><option value="">Selecciona forma</option>${formas.map(f => `<option value="${Number(f.id)}" ${Number(pago.forma_pago_id) === Number(f.id) ? 'selected' : ''}>${escaparHtmlPV(f.nombre)}</option>`).join('')}</select>
+            <select class="form-select pv-cuenta-select" aria-label="Cuenta de pago" required><option value="">${cuentas.length ? 'Selecciona cuenta' : `Sin cuenta ${monedaVentaPV} para esta forma`}</option>${cuentas.map(c => `<option value="${Number(c.id)}" ${Number(pago.cuenta_pago_id) === Number(c.id) ? 'selected' : ''}>${escaparHtmlPV(c.nombre)}${c.titular ? ` · ${escaparHtmlPV(c.titular)}` : ''}</option>`).join('')}</select>
+            <input class="form-control pv-monto" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Monto ${monedaVentaPV}" value="${pago.monto ? Number(pago.monto).toFixed(2) : ''}" aria-label="Monto en ${monedaVentaPV}" required>
+            <input class="form-control pv-referencia" maxlength="100" placeholder="Referencia (opcional)" value="${escaparHtmlPV(pago.referencia)}" aria-label="Referencia">
             <button type="button" class="btn btn-outline-danger" onclick="quitarPagoPV(${pago.uid})" title="Quitar pago" ${pagosPV.length === 1 ? 'disabled' : ''}><i class="fa-solid fa-trash"></i></button>
-            ${permiteDestinoCuenta ? `<input class="form-control pv-referencia" maxlength="100" placeholder="Referencia (opcional)" value="${escaparHtmlPV(pago.referencia)}" aria-label="Referencia">` : ''}
-            ${esDigital ? `<small class="pv-receptor-note text-muted">${notaDestinoDigital}</small>` : ''}
         </div>`;
     }).join('');
-    if (errorCuentasPV) {
-        contenedor.insertAdjacentHTML('beforeend', `<div class="text-danger small mt-2">No se pudieron cargar las cuentas receptoras: ${escaparHtmlPV(errorCuentasPV)}</div>`);
-    }
-    pagosPV.forEach(pago => {
-        const fila = contenedor.querySelector(`[data-pago="${pago.uid}"]`);
-        const cuentaSelect = fila?.querySelector('.pv-cuenta-select');
-        if (cuentaSelect && pago.cuenta_receptora_id) cuentaSelect.value = String(pago.cuenta_receptora_id);
-    });
+    if (errorCatalogosPagoPV) contenedor.insertAdjacentHTML('beforeend', `<div class="text-danger small mt-2">No se pudieron cargar las cuentas de pago: ${escaparHtmlPV(errorCatalogosPagoPV)}</div>`);
     actualizarResumenPagosPV();
 }
 
 function actualizarResumenPagosPV() {
-    const total = totalCobroPV();
-    const pagado = pagosPV.reduce((suma, pago) => suma + (Number(pago.monto) || 0), 0);
+    const total = totalCobroPV(), pagado = pagosPV.reduce((suma, pago) => suma + (Number(pago.monto) || 0), 0);
     const diferencia = Math.round((pagado - total) * 100) / 100;
-    const pagoTotal = document.getElementById('pv_pago_total');
-    const saldo = document.getElementById('pv_pago_saldo');
+    const pagoTotal = document.getElementById('pv_pago_total'), saldo = document.getElementById('pv_pago_saldo');
     if (!pagoTotal || !saldo) return;
     pagoTotal.textContent = formatearMoneda(pagado, monedaVentaPV);
     saldo.classList.toggle('invalido', Math.abs(diferencia) > 0.009);
@@ -653,136 +621,68 @@ function ajustarPagoAutomaticoPV(excluirUid = null) {
     if (!automatico) return;
     const otros = pagosPV.filter(pago => pago !== automatico).reduce((suma, pago) => suma + (Number(pago.monto) || 0), 0);
     automatico.monto = Math.max(0, Math.round((totalCobroPV() - otros) * 100) / 100);
-    const fila = document.querySelector(`#pv_pagos_lista [data-pago="${automatico.uid}"]`);
-    const input = fila?.querySelector('.pv-monto');
+    const input = document.querySelector(`#pv_pagos_lista [data-pago="${automatico.uid}"] .pv-monto`);
     if (input && document.activeElement !== input) input.value = automatico.monto ? automatico.monto.toFixed(2) : '';
 }
 
 function agregarPagoPV() {
+    const medio = mediosPagoPV.find(m => String(m.nombre).trim().toUpperCase() === 'EFECTIVO') || mediosPagoPV[0];
+    const forma = medio ? (formasDeMedioPV(medio.id).find(f => String(f.nombre).trim().toUpperCase() === 'EFECTIVO') || formasDeMedioPV(medio.id)[0]) : null;
+    const cuentas = forma ? cuentasDeFormaPV(forma.id) : [];
     const pagado = pagosPV.reduce((suma, pago) => suma + (Number(pago.monto) || 0), 0);
-    pagosPV.push({ uid: ++contadorPagoPV, medio_pago: 'efectivo', cuenta_receptora_id: '', monto: Math.max(0, Math.round((totalCobroPV() - pagado) * 100) / 100), referencia: '', automatico: false });
+    pagosPV.push({uid:++contadorPagoPV,medio_pago_id:medio?.id||'',forma_pago_id:forma?.id||'',cuenta_pago_id:cuentas.length===1?cuentas[0].id:'',monto:Math.max(0,Math.round((totalCobroPV()-pagado)*100)/100),referencia:'',automatico:false});
     renderPagosPV();
 }
 
-function quitarPagoPV(uid) {
-    if (pagosPV.length <= 1) return;
-    pagosPV = pagosPV.filter(pago => pago.uid !== uid);
-    renderPagosPV();
-}
+function quitarPagoPV(uid) { if (pagosPV.length <= 1) return; pagosPV = pagosPV.filter(pago => pago.uid !== uid); renderPagosPV(); }
 
 document.getElementById('pv_pagos_lista').addEventListener('change', event => {
-    const fila = event.target.closest('[data-pago]');
-    if (!fila) return;
-    const pago = pagosPV.find(p => p.uid === Number(fila.dataset.pago));
-    if (!pago) return;
+    const fila = event.target.closest('[data-pago]'); if (!fila) return;
+    const pago = pagosPV.find(p => p.uid === Number(fila.dataset.pago)); if (!pago) return;
     if (event.target.classList.contains('pv-medio')) {
-        pago.medio_pago = event.target.value;
-        pago.cuenta_receptora_id = '';
-        renderPagosPV();
-        return;
+        pago.medio_pago_id = Number(event.target.value) || '';
+        const formas = formasDeMedioPV(pago.medio_pago_id); pago.forma_pago_id = formas[0]?.id || ''; pago.cuenta_pago_id = '';
+        const cuentas = cuentasDeFormaPV(pago.forma_pago_id); if (cuentas.length === 1) pago.cuenta_pago_id = cuentas[0].id;
+        renderPagosPV(); return;
     }
-    if (event.target.classList.contains('pv-cuenta-select')) {
-        pago.cuenta_receptora_id = event.target.value;
-        if (['yape', 'plin'].includes(pago.medio_pago)) {
-            renderPagosPV();
-            return;
-        }
+    if (event.target.classList.contains('pv-forma')) {
+        pago.forma_pago_id = Number(event.target.value) || ''; pago.cuenta_pago_id = '';
+        const cuentas = cuentasDeFormaPV(pago.forma_pago_id); if (cuentas.length === 1) pago.cuenta_pago_id = cuentas[0].id;
+        renderPagosPV(); return;
     }
+    if (event.target.classList.contains('pv-cuenta-select')) pago.cuenta_pago_id = Number(event.target.value) || '';
     if (event.target.classList.contains('pv-monto')) { pago.monto = Number(event.target.value) || 0; pago.automatico = false; }
     if (event.target.classList.contains('pv-referencia')) pago.referencia = event.target.value;
-    ajustarPagoAutomaticoPV(pago.uid);
-    actualizarResumenPagosPV();
+    ajustarPagoAutomaticoPV(pago.uid); actualizarResumenPagosPV();
 });
 document.getElementById('pv_vendedor').addEventListener('change', renderPagosPV);
 document.getElementById('pv_pagos_lista').addEventListener('input', event => {
-    if (event.target.classList.contains('pv-monto') || event.target.classList.contains('pv-referencia')) {
-        const fila = event.target.closest('[data-pago]');
-        const pago = pagosPV.find(p => p.uid === Number(fila?.dataset.pago));
-        if (!pago) return;
-        if (event.target.classList.contains('pv-monto')) { pago.monto = Number(event.target.value) || 0; pago.automatico = false; }
-        else pago.referencia = event.target.value;
-        ajustarPagoAutomaticoPV(pago.uid);
-        actualizarResumenPagosPV();
-    }
+    if (!event.target.classList.contains('pv-monto') && !event.target.classList.contains('pv-referencia')) return;
+    const fila = event.target.closest('[data-pago]'), pago = pagosPV.find(p => p.uid === Number(fila?.dataset.pago)); if (!pago) return;
+    if (event.target.classList.contains('pv-monto')) { pago.monto = Number(event.target.value) || 0; pago.automatico = false; } else pago.referencia = event.target.value;
+    ajustarPagoAutomaticoPV(pago.uid); actualizarResumenPagosPV();
 });
 
-async function gestionarCuentasReceptorasPV() {
+async function gestionarCuentasPagoPV() {
     if (!modalCuentasPV) return;
-    cancelarEdicionCuentaPV();
-    await actualizarListaCuentasGestionPV();
+    const tbody = document.getElementById('pv_cuentas_tbody');
+    const mediosPorId = new Map(mediosPagoPV.map(m => [Number(m.id), m.nombre]));
+    const formasPorId = new Map(formasPagoPV.map(f => [Number(f.id), f]));
+    const forms = cuentasPV.map(c => {const f=formasPorId.get(Number(c.forma_pago_id));return `<tr><td>${escaparHtmlPV(mediosPorId.get(Number(f?.medio_pago_id))||'—')}</td><td>${escaparHtmlPV(f?.nombre||'—')}</td><td>${escaparHtmlPV(c.nombre)}</td><td>${escaparHtmlPV(c.titular||'—')}</td><td>${escaparHtmlPV(monedaDeCuentaPV(c))}</td></tr>`}).join('');
+    tbody.innerHTML = forms || '<tr><td colspan="5" class="text-muted">No hay cuentas activas configuradas.</td></tr>';
     modalCuentasPV.show();
 }
-
-async function actualizarListaCuentasGestionPV() {
-    const tbody = document.getElementById('pv_cuentas_tbody');
-    const json = await llamarVenta('LISTARCUENTASRECEPTORAS');
-    if (!json.success) {
-        tbody.innerHTML = `<tr><td colspan="2" class="text-danger">${escaparHtmlPV(json.message)}</td></tr>`;
-        return;
-    }
-    cuentasPV = json.cuentas || [];
-    tbody.innerHTML = cuentasPV.length ? cuentasPV.map(cuenta => `
-        <tr>
-            <td>${escaparHtmlPV(cuenta.nombre)}</td>
-            <td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary" onclick="editarCuentaReceptoraPV(${Number(cuenta.id)})"><i class="fa-solid fa-pen"></i> Editar</button></td>
-        </tr>`).join('') : '<tr><td colspan="2" class="text-muted">Aún no hay cuentas registradas.</td></tr>';
-    renderPagosPV();
-}
-
-function editarCuentaReceptoraPV(id) {
-    const cuenta = cuentasPV.find(item => Number(item.id) === Number(id));
-    if (!cuenta) return;
-    document.getElementById('pv_cuenta_id').value = String(cuenta.id);
-    document.getElementById('pv_cuenta_nombre').value = cuenta.nombre;
-    document.getElementById('pv_cuenta_guardar').textContent = 'Guardar cambios';
-    document.getElementById('pv_cuenta_cancelar').classList.remove('d-none');
-    document.getElementById('pv_cuenta_nombre').focus();
-}
-
-function cancelarEdicionCuentaPV() {
-    const formulario = document.getElementById('formCuentaReceptoraPV');
-    if (!formulario) return;
-    formulario.reset();
-    document.getElementById('pv_cuenta_id').value = '';
-    document.getElementById('pv_cuenta_guardar').textContent = 'Agregar';
-    document.getElementById('pv_cuenta_cancelar').classList.add('d-none');
-}
-
-document.getElementById('formCuentaReceptoraPV')?.addEventListener('submit', async event => {
-    event.preventDefault();
-    const id = document.getElementById('pv_cuenta_id').value;
-    const nombre = document.getElementById('pv_cuenta_nombre').value.trim();
-    const accion = id ? 'EDITARCUENTARECEPTORA' : 'CREARCUENTARECEPTORA';
-    const json = await llamarVenta(accion, { id, nombre });
-    if (!json.success) { Swal.fire('No se pudo guardar', json.message, 'error'); return; }
-    cancelarEdicionCuentaPV();
-    await actualizarListaCuentasGestionPV();
-    Swal.fire('Listo', id ? 'Nombre de cuenta actualizado.' : 'Cuenta agregada.', 'success');
-});
 
 function validarDatosVentaPV() {
     if (!document.getElementById('pv_vendedor').value) throw new Error('Selecciona al vendedor de esta venta.');
     if (monedaVentaPV !== 'PEN' && (!Number.isFinite(tasaCambioVentaPV) || tasaCambioVentaPV <= 0)) throw new Error('Consulta o ingresa un tipo de cambio válido antes de registrar la venta.');
     if (!pagosPV.length) throw new Error('Agrega al menos una forma de pago.');
-    const pagos = pagosPV.map(pago => ({
-        medio_pago: pago.medio_pago,
-        cuenta_receptora_id: ['deposito', 'transferencia', 'yape', 'plin'].includes(pago.medio_pago) ? (Number(pago.cuenta_receptora_id) || null) : null,
-        monto: Math.round((Number(pago.monto) || 0) * 100) / 100,
-        referencia: pago.referencia.trim()
-    }));
-    if (pagos.some(p => p.monto <= 0)) throw new Error('Cada forma de pago debe tener un monto mayor que cero.');
-    if (pagos.some(p => ['deposito', 'transferencia'].includes(p.medio_pago) && !p.cuenta_receptora_id)) throw new Error('Selecciona la cuenta receptora de cada depósito o transferencia.');
-    if (Math.abs(pagos.reduce((s, p) => s + p.monto, 0) - totalCobroPV()) > 0.009) throw new Error(`Los montos de pago deben sumar exactamente el total de cobro en ${monedaVentaPV}.`);
-    return {
-        vendedor_usuario_id: document.getElementById('pv_vendedor').value,
-        pagos,
-        moneda: monedaVentaPV,
-        fuente_tipo_cambio: monedaVentaPV === 'PEN' ? 'local' : document.getElementById('pv_tc_fuente').value,
-        tipo_cambio: monedaVentaPV === 'PEN' ? 1 : tasaCambioVentaPV
-    };
-}
-
-function abrirAgregarCarrito(datos, filaExistente = null) {
+    const pagos = pagosPV.map(p => ({medio_pago_id:Number(p.medio_pago_id)||0,forma_pago_id:Number(p.forma_pago_id)||0,cuenta_pago_id:Number(p.cuenta_pago_id)||0,monto:Math.round((Number(p.monto)||0)*100)/100,referencia:p.referencia.trim()}));
+    if (pagos.some(p => !p.medio_pago_id || !p.forma_pago_id || !p.cuenta_pago_id || p.monto <= 0)) throw new Error('Cada pago necesita medio, forma, cuenta y un monto mayor que cero.');
+    if (pagos.reduce((s,p)=>s+p.monto,0) && Math.abs(pagos.reduce((s,p)=>s+p.monto,0)-totalCobroPV())>0.009) throw new Error(`Los montos deben sumar exactamente el total en ${monedaVentaPV}.`);
+    if (Math.abs(pagos.reduce((s,p)=>s+p.monto,0)-totalCobroPV())>0.009) throw new Error(`Los montos deben sumar exactamente el total en ${monedaVentaPV}.`);
+    return {vendedor_usuario_id:document.getElementById('pv_vendedor').value,pagos,moneda:monedaVentaPV,fuente_tipo_cambio:monedaVentaPV==='PEN'?'local':document.getElementById('pv_tc_fuente').value,tipo_cambio:monedaVentaPV==='PEN'?1:tasaCambioVentaPV};
+}function abrirAgregarCarrito(datos, filaExistente = null) {
     const disp = Number(datos.paquetes_disponibles) || 0;
     const cantidadInicial = filaExistente ? filaExistente.cantidad : 1;
     const precioInicial   = filaExistente ? filaExistente.precio : '';
@@ -919,11 +819,11 @@ async function confirmarVentaRapida(clienteRuc) {
     const datosPago = validarDatosVentaPV();
     const vendedor = vendedoresPV.find(v => Number(v.id) === Number(datosPago.vendedor_usuario_id));
     const resumenPagos = datosPago.pagos.map(p => {
-        const cuenta = cuentasPV.find(c => Number(c.id) === Number(p.cuenta_receptora_id));
-        const destino = cuenta ? ` · ${escaparHtmlPV(cuenta.nombre)}` : (['yape', 'plin'].includes(p.medio_pago) ? ` · vendedor ${escaparHtmlPV(vendedor?.nombre_completo || '')}` : '');
-        return `<li>${escaparHtmlPV(MEDIOS_PAGO_PV[p.medio_pago])}${destino}: <b>${formatearMoneda(p.monto, monedaVentaPV)}</b>${p.referencia ? ` <small>(${escaparHtmlPV(p.referencia)})</small>` : ''}</li>`;
-    }).join('');
-    const filas = carritoVenta.map(item => `
+        const medio = mediosPagoPV.find(m => Number(m.id) === Number(p.medio_pago_id));
+        const forma = formasPagoPV.find(f => Number(f.id) === Number(p.forma_pago_id));
+        const cuenta = cuentasPV.find(c => Number(c.id) === Number(p.cuenta_pago_id));
+        return `<li>${escaparHtmlPV(medio?.nombre || 'Medio')} · ${escaparHtmlPV(forma?.nombre || 'Forma')} · ${escaparHtmlPV(cuenta?.nombre || 'Cuenta')}: <b>${formatearMoneda(p.monto, monedaVentaPV)}</b>${p.referencia ? ` <small>(${escaparHtmlPV(p.referencia)})</small>` : ''}</li>`;
+    }).join('');    const filas = carritoVenta.map(item => `
         <tr>
             <td class="text-start">
                 <div class="fw-semibold">${escaparHtmlPV(item.producto_codigo)} - ${escaparHtmlPV(item.producto)}</div>
@@ -1003,7 +903,12 @@ async function registrarVentaRapida() {
     btn.disabled = false;
 
     if (json.success) {
-        Swal.fire('Listo', `Venta ${json.codigo} registrada correctamente.`, 'success');
+        Swal.fire({
+            title: 'Venta registrada',
+            html: `Venta <b>${json.codigo}</b> registrada correctamente.<br><span class="text-muted">Nota de venta: <b>${json.numero_nota_venta || '—'}</b></span><br><a class="btn btn-outline-primary btn-sm mt-3" href="${TICKET_PDF_URL}?id=${encodeURIComponent(json.venta_id)}&documento=nota_venta" target="_blank" rel="noopener"><i class="fa-solid fa-receipt me-1"></i>Abrir nota de venta</a>`,
+            icon: 'success',
+            confirmButtonText: 'Continuar'
+        });
         carritoVenta = [];
         monedaVentaPV = 'PEN';
         tasaCambioVentaPV = 1;
@@ -1011,7 +916,7 @@ async function registrarVentaRapida() {
         document.getElementById('pv_tc_fuente').value = 'oficial';
         document.getElementById('pv_tc_manual').value = '';
         actualizarTipoCambioVentaPV();
-        pagosPV = [{ uid: ++contadorPagoPV, medio_pago: 'efectivo', cuenta_receptora_id: '', monto: 0, referencia: '', automatico: true }];
+        pagosPV = [{uid:++contadorPagoPV,medio_pago_id:mediosPagoPV.find(m=>String(m.nombre).toUpperCase()==='EFECTIVO')?.id||mediosPagoPV[0]?.id||'',forma_pago_id:'',cuenta_pago_id:'',monto:0,referencia:'',automatico:true}];
         renderCarrito();
         seleccionarClienteVariosPV();
         cargarGridProductos(document.getElementById('pv_producto_texto').value.trim());

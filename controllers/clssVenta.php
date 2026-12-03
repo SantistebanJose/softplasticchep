@@ -60,6 +60,24 @@ if (isset($_POST['accion'])) {
         controladorVenta((string) $_POST['accion']);
     } catch (PDOException $e) {
         error_log('Error de base de datos en clssVenta.php: ' . $e->getMessage());
+        $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+        if ($sqlState === '42501') {
+            responderVenta(false, 'Faltan permisos para leer los catálogos de pago. Ejecuta sql/grant_catalogos_pago_pos.sql con el usuario propietario de la base de datos.');
+        }
+        if ($sqlState === '42P01') {
+            responderVenta(false, 'Falta crear una tabla del nuevo módulo de pagos. Revisa las tablas medio_pago, forma_pago, cuenta_pago y movimiento_pago.');
+        }
+        if ($sqlState === '42703') {
+            $detalleSql = (string)($e->errorInfo[2] ?? $e->getMessage());
+            if (preg_match('/column\s+([a-zA-Z_][a-zA-Z0-9_.]*)\s+does not exist/i', $detalleSql, $columna)) {
+                responderVenta(false, 'Falta la columna "' . $columna[1] . '" en la consulta del reporte.');
+            }
+            if (preg_match('/column\s+"([^"]+)"(?:\s+of relation\s+"([^"]+)")?\s+does not exist/i', $detalleSql, $columna)) {
+                $referencia = !empty($columna[2]) ? $columna[2] . '.' . $columna[1] : $columna[1];
+                responderVenta(false, 'Falta la columna "' . $referencia . '" en la base de datos.');
+            }
+            responderVenta(false, 'La consulta encontró una columna inexistente (SQLSTATE 42703).');
+        }
         responderVenta(false, 'Error de base de datos.');
     } catch (Throwable $e) {
         error_log('Error inesperado en clssVenta.php: ' . $e->getMessage());
@@ -77,7 +95,7 @@ function controladorVenta(string $accion): void
         'REPORTEVENTASPORVENDEDORCLIENTE',
         'BUSCARPRODUCTOSREPORTEVENTAS',
         'LISTARVENDEDORESVENTA',
-        'LISTARCUENTASRECEPTORAS',
+        'LISTARCATALOGOSPAGO',
         'CONSULTARTIPOCAMBIOVENTA',
         'OBTENERVENTA',
         'BUSCARCLIENTES',
@@ -88,11 +106,9 @@ function controladorVenta(string $accion): void
         'GUARDARVENTA',
     ];
 
-    // Anular repone stock de empaquetado y altera una operación ya registrada.
+    // Anular repone stock y registra el egreso compensatorio de los pagos.
     $accionesSoloAdmin = [
         'ANULARVENTA',
-        'CREARCUENTARECEPTORA',
-        'EDITARCUENTARECEPTORA',
     ];
 
     if (in_array($accion, $accionesLectura, true)) {
@@ -129,20 +145,12 @@ function controladorVenta(string $accion): void
             listarVendedoresVenta();
             break;
 
-        case 'LISTARCUENTASRECEPTORAS':
-            listarCuentasReceptorasVenta();
+        case 'LISTARCATALOGOSPAGO':
+            listarCatalogosPagoVenta();
             break;
 
         case 'CONSULTARTIPOCAMBIOVENTA':
             consultarTipoCambioVenta();
-            break;
-
-        case 'CREARCUENTARECEPTORA':
-            crearCuentaReceptoraVenta();
-            break;
-
-        case 'EDITARCUENTARECEPTORA':
-            editarCuentaReceptoraVenta();
             break;
 
         case 'OBTENERVENTA':
@@ -502,19 +510,28 @@ function listarVentas()
 
     if ($texto !== '') {
         $where[] = "(LOWER(v.codigo) LIKE LOWER(:texto)
-                     OR LOWER(p.razon_social) LIKE LOWER(:texto)
-                     OR v.cliente_ruc LIKE :texto)";
+                     OR LOWER(v.cliente_nombre) LIKE LOWER(:texto_cliente)
+                     OR v.cliente_ruc LIKE :texto_ruc)";
         $params['texto'] = "%$texto%";
+        $params['texto_cliente'] = "%$texto%";
+        $params['texto_ruc'] = "%$texto%";
     }
-    if ($estado === 'completada' || $estado === 'anulada') {
-        $where[] = "v.estado = :estado";
-        $params['estado'] = $estado;
+    if ($estado === 'completada') {
+        $where[] = "((v.origen = 'DESPACHO' AND v.estado_despacho = 'E') OR (v.origen = 'PUNTO_VENTA' AND v.estado = 'completada'))";
+    } elseif ($estado === 'anulada') {
+        $where[] = "v.origen = 'PUNTO_VENTA' AND v.estado = 'anulada'";
+    } elseif ($estado === 'en_ruta') {
+        $where[] = "v.origen = 'DESPACHO' AND v.estado_despacho = 'C'";
+    } elseif ($estado === 'entregada') {
+        $where[] = "v.origen = 'DESPACHO' AND v.estado_despacho = 'E'";
+    } elseif ($estado === 'rechazada') {
+        $where[] = "v.origen = 'DESPACHO' AND v.estado_despacho = 'R'";
     }
 
     if ($rango === 'hoy') {
-        $where[] = "v.fecha_venta::date = CURRENT_DATE";
+        $where[] = "v.fecha_venta::date = (NOW() AT TIME ZONE 'America/Lima')::date";
     } elseif ($rango === 'semana') {
-        $where[] = "v.fecha_venta >= date_trunc('week', CURRENT_DATE)";
+        $where[] = "v.fecha_venta::date >= date_trunc('week', NOW() AT TIME ZONE 'America/Lima')::date";
     } elseif ($rango === 'personalizado' && $fechaInicio !== '' && $fechaFin !== '') {
         $where[] = "v.fecha_venta::date BETWEEN :fecha_inicio AND :fecha_fin";
         $params['fecha_inicio'] = $fechaInicio;
@@ -522,14 +539,40 @@ function listarVentas()
     }
     // 'todas' (o cualquier otro valor no reconocido) no agrega filtro de fecha.
 
-    $sql = "SELECT v.id, v.codigo, v.cliente_ruc,
-                   COALESCE(p.razon_social, 'Clientes Varios') AS cliente_nombre,
-                   v.fecha_venta, v.monto_total, v.estado,
-                   COALESCE(v.js_session #>> '{venta_moneda,moneda_cobro}', v.js_session #>> '{venta_moneda,moneda}', 'PEN') AS moneda_cobro,
-                   COALESCE(NULLIF(v.js_session #>> '{venta_moneda,monto_total_cobro}', '')::numeric, NULLIF(v.js_session #>> '{venta_moneda,monto_total_moneda}', '')::numeric, v.monto_total) AS monto_total_cobro,
-                   jsonb_array_length(v.js_items) AS items_count
-            FROM venta v
-            LEFT JOIN proveedor p ON p.ruc = v.cliente_ruc
+    $sql = "WITH ventas_listado AS (
+                SELECT v.id, v.codigo, v.cliente_ruc,
+                       COALESCE(p.razon_social, 'Clientes Varios') AS cliente_nombre,
+                       v.fecha_venta, v.monto_total, v.estado,
+                       COALESCE(NULLIF(v.js_session #>> '{venta_moneda,moneda_cobro}', ''), NULLIF(v.js_session #>> '{venta_moneda,moneda}', ''), 'PEN') AS moneda_cobro,
+                       COALESCE(NULLIF(v.js_session #>> '{venta_moneda,monto_total_cobro}', '')::numeric, NULLIF(v.js_session #>> '{venta_moneda,monto_total_moneda}', '')::numeric, v.monto_total) AS monto_total_cobro,
+                       CASE WHEN jsonb_typeof(v.js_items) = 'array' THEN jsonb_array_length(v.js_items) ELSE 0 END AS items_count,
+                       'PUNTO_VENTA'::text AS origen, d.registro_uid AS despacho_uid,
+                       d.estado AS estado_despacho
+                FROM venta v
+                LEFT JOIN proveedor p ON p.ruc = v.cliente_ruc
+                LEFT JOIN LATERAL (
+                    SELECT mtv.js_session->>'registro_uid' AS registro_uid, mtv.estado
+                    FROM movimiento_transporte_venta mtv
+                    WHERE mtv.deleted_at IS NULL AND mtv.js_session->>'venta_id' = v.id::text
+                    ORDER BY mtv.created_at DESC LIMIT 1
+                ) d ON TRUE
+                UNION ALL
+                SELECT 0 AS id,
+                       COALESCE(NULLIF(mtv.js_session->>'numero_ticket_carga',''), 'D-' || LEFT(mtv.js_session->>'registro_uid', 8)) AS codigo,
+                       mtv.cliente_ruc, COALESCE(mtv.cliente, 'Clientes Varios') AS cliente_nombre,
+                       COALESCE((mtv.js_session->>'entregado_at')::timestamp, mtv.created_at) AS fecha_venta,
+                       COALESCE(NULLIF(mtv.js_session #>> '{monto_total_pen}', '')::numeric,
+                           CASE WHEN UPPER(mtv.moneda) = 'PEN' THEN mtv.monto ELSE mtv.monto * COALESCE(NULLIF(mtv.js_session #>> '{tipo_cambio,venta}', '')::numeric, 1) END) AS monto_total,
+                       CASE UPPER(mtv.estado) WHEN 'C' THEN 'en_ruta' WHEN 'E' THEN 'completada' WHEN 'R' THEN 'rechazada' ELSE 'en_ruta' END AS estado,
+                       UPPER(COALESCE(mtv.moneda, 'PEN')) AS moneda_cobro,
+                       COALESCE(NULLIF(mtv.js_session #>> '{monto_total_cobro}', '')::numeric, mtv.monto) AS monto_total_cobro,
+                       (SELECT COUNT(*)::integer FROM rel_venta_producto rvp WHERE rvp.deleted_at IS NULL AND rvp.js_session->>'registro_uid'=mtv.js_session->>'registro_uid') AS items_count,
+                       'DESPACHO'::text AS origen, mtv.js_session->>'registro_uid' AS despacho_uid, mtv.estado AS estado_despacho
+                FROM movimiento_transporte_venta mtv
+                WHERE mtv.deleted_at IS NULL
+                  AND COALESCE(mtv.js_session->>'origen','') <> 'PUNTO_VENTA'
+            )
+            SELECT v.* FROM ventas_listado v
             WHERE " . implode(' AND ', $where) . "
             ORDER BY v.fecha_venta DESC";
 
@@ -558,19 +601,30 @@ function reporteVentasPorProducto(): void
     }
 
     $where = ["v.estado = 'completada'"];
+    $whereDespacho = ["UPPER(mtv.estado) = 'E'", "COALESCE(mtv.js_session->>'origen', '') <> 'PUNTO_VENTA'"];
     $params = [];
+    $paramsDespacho = [];
     if (!$todasLasVentas) {
-        $where[] = 'v.fecha_venta >= CAST(:fecha_inicio AS date)';
-        $where[] = "v.fecha_venta < CAST(:fecha_fin AS date) + INTERVAL '1 day'";
-        $params['fecha_inicio'] = $fechaInicio;
-        $params['fecha_fin'] = $fechaFin;
+        $where[] = 'v.fecha_venta >= CAST(:fecha_inicio_pos AS date)';
+        $where[] = "v.fecha_venta < CAST(:fecha_fin_pos AS date) + INTERVAL '1 day'";
+        $whereDespacho[] = 'mtv.fecha_venta >= CAST(:fecha_inicio_despacho AS date)';
+        $whereDespacho[] = "mtv.fecha_venta < CAST(:fecha_fin_despacho AS date) + INTERVAL '1 day'";
+        $params['fecha_inicio_pos'] = $fechaInicio;
+        $params['fecha_fin_pos'] = $fechaFin;
+        $paramsDespacho['fecha_inicio_despacho'] = $fechaInicio;
+        $paramsDespacho['fecha_fin_despacho'] = $fechaFin;
     }
     if ($texto !== '') {
-        $where[] = "(LOWER(COALESCE(p.codigo, item->>'producto_codigo', '')) LIKE LOWER(:texto)
-                     OR LOWER(COALESCE(p.descripcion, item->>'producto', '')) LIKE LOWER(:texto))";
-        $params['texto'] = '%' . $texto . '%';
+        $where[] = "(LOWER(COALESCE(p.codigo, item->>'producto_codigo', '')) LIKE LOWER(:texto_codigo)
+                     OR LOWER(COALESCE(p.descripcion, item->>'producto', '')) LIKE LOWER(:texto_producto))";
+        $whereDespacho[] = "(LOWER(COALESCE(p.codigo, rvp.producto, '')) LIKE LOWER(:texto_despacho)
+                             OR LOWER(COALESCE(p.descripcion, rvp.producto, '')) LIKE LOWER(:texto_despacho))";
+        $params['texto_codigo'] = '%' . $texto . '%';
+        $params['texto_producto'] = '%' . $texto . '%';
+        $paramsDespacho['texto_despacho'] = '%' . $texto . '%';
     }
 
+    $params = array_merge($params, $paramsDespacho);
     $cte = "WITH lineas AS (
         SELECT v.id AS venta_id,
                v.fecha_venta::date AS fecha,
@@ -592,6 +646,38 @@ function reporteVentasPorProducto(): void
         ) AS detalle(item)
         LEFT JOIN producto p ON p.id = NULLIF(item->>'producto_id', '')::integer
         WHERE " . implode(' AND ', $where) . "
+        UNION ALL
+        SELECT -mtv.reporte_id AS venta_id,
+               COALESCE((mtv.js_session->>'entregado_at')::date, mtv.fecha_venta) AS fecha,
+               rvp.producto_id::text AS producto_id,
+               COALESCE(p.codigo, NULLIF(split_part(rvp.producto, ' - ', 1), ''), '—') AS codigo,
+               COALESCE(p.descripcion, rvp.producto, 'Producto eliminado') AS producto,
+               COALESCE(NULLIF(rvp.unidad_venta_corto, ''), 'UND') AS unidad,
+               COALESCE(rvp.cantidad, 0) AS cantidad,
+               COALESCE(rvp.precio_unitario_manual, 0) AS precio_unitario,
+               UPPER(COALESCE(NULLIF(mtv.moneda, ''), 'PEN')) AS moneda_cobro,
+               COALESCE(NULLIF(mtv.js_session #>> '{tipo_cambio,venta}', '')::numeric,
+                        NULLIF(mtv.js_session #>> '{tipo_cambio,tasa_aplicada}', '')::numeric, 1) AS tipo_cambio,
+               GREATEST(0, COALESCE(rvp.sub_total_calcular, 0) - COALESCE(rvp.descuento, 0)
+                   - CASE WHEN COALESCE(detalle.total_lineas, 0) > 0
+                          THEN GREATEST(COALESCE(mtv.descuento_general, 0), 0)
+                               * GREATEST(COALESCE(rvp.sub_total_calcular, 0) - COALESCE(rvp.descuento, 0), 0)
+                               / detalle.total_lineas
+                          ELSE 0 END) AS importe
+        FROM (
+            SELECT mtv.*, ROW_NUMBER() OVER (ORDER BY mtv.js_session->>'registro_uid') AS reporte_id
+            FROM movimiento_transporte_venta mtv
+            WHERE " . implode(' AND ', $whereDespacho) . "
+        ) mtv
+        JOIN rel_venta_producto rvp ON rvp.js_session->>'registro_uid' = mtv.js_session->>'registro_uid'
+                                   AND rvp.deleted_at IS NULL
+        LEFT JOIN producto p ON p.id = rvp.producto_id
+        LEFT JOIN LATERAL (
+            SELECT SUM(GREATEST(COALESCE(r2.sub_total_calcular, 0) - COALESCE(r2.descuento, 0), 0)) AS total_lineas
+            FROM rel_venta_producto r2
+            WHERE r2.js_session->>'registro_uid' = mtv.js_session->>'registro_uid'
+              AND r2.deleted_at IS NULL
+        ) detalle ON TRUE
     )";
 
     $productos = executeQuery($conectar, $cte . "
@@ -681,21 +767,41 @@ function reporteVentasPorVendedorCliente(): void
     }
 
     $where = ["v.estado = 'completada'"];
+    $whereDespacho = ["UPPER(mtv.estado) = 'E'", "COALESCE(mtv.js_session->>'origen', '') <> 'PUNTO_VENTA'"];
     $params = [];
     if (!$todasLasVentas) {
-        $where[] = 'v.fecha_venta >= CAST(:fecha_inicio AS date)';
-        $where[] = "v.fecha_venta < CAST(:fecha_fin AS date) + INTERVAL '1 day'";
-        $params['fecha_inicio'] = $fechaInicio;
-        $params['fecha_fin'] = $fechaFin;
+        $where[] = 'v.fecha_venta >= CAST(:fecha_inicio_pos AS date)';
+        $where[] = "v.fecha_venta < CAST(:fecha_fin_pos AS date) + INTERVAL '1 day'";
+        $whereDespacho[] = 'mtv.fecha_venta >= CAST(:fecha_inicio_despacho AS date)';
+        $whereDespacho[] = "mtv.fecha_venta < CAST(:fecha_fin_despacho AS date) + INTERVAL '1 day'";
+        $params['fecha_inicio_pos'] = $fechaInicio;
+        $params['fecha_fin_pos'] = $fechaFin;
+        $params['fecha_inicio_despacho'] = $fechaInicio;
+        $params['fecha_fin_despacho'] = $fechaFin;
     }
     $ventasPeriodo = "WITH ventas_periodo AS (
         SELECT v.id, v.fecha_venta, v.monto_total, v.vendedor_usuario_id, v.cliente_ruc, v.js_session,
                COALESCE(u.nombre_completo, 'Sin vendedor registrado') AS vendedor,
-               COALESCE(p.razon_social, 'Clientes Varios') AS cliente
+               COALESCE(p.razon_social, 'Clientes Varios') AS cliente,
+               CASE WHEN jsonb_typeof(v.js_session #> '{venta_moneda,pagos}') = 'array'
+                    THEN v.js_session #> '{venta_moneda,pagos}' ELSE '[]'::jsonb END AS pagos
         FROM venta v
         LEFT JOIN usuario u ON u.id = v.vendedor_usuario_id
         LEFT JOIN proveedor p ON p.ruc = v.cliente_ruc
         WHERE " . implode(' AND ', $where) . "
+        UNION ALL
+        SELECT -(ROW_NUMBER() OVER (ORDER BY mtv.js_session->>'registro_uid')) AS id,
+               COALESCE((mtv.js_session->>'entregado_at')::timestamp, mtv.created_at) AS fecha_venta,
+               COALESCE(NULLIF(mtv.js_session #>> '{monto_total_pen}', '')::numeric,
+                   CASE WHEN UPPER(mtv.moneda) = 'PEN' THEN mtv.monto ELSE mtv.monto * COALESCE(NULLIF(mtv.js_session #>> '{tipo_cambio,venta}', '')::numeric, 1) END) AS monto_total,
+               NULLIF(mtv.js_session #>> '{vendedor,id}', '')::integer AS vendedor_usuario_id,
+               mtv.cliente_ruc, mtv.js_session,
+               COALESCE(NULLIF(mtv.js_session #>> '{vendedor,nombre}', ''), 'Sin vendedor registrado') AS vendedor,
+               COALESCE(mtv.cliente, 'Clientes Varios') AS cliente,
+               CASE WHEN jsonb_typeof(mtv.js_session->'pagos') = 'array'
+                    THEN mtv.js_session->'pagos' ELSE '[]'::jsonb END AS pagos
+        FROM movimiento_transporte_venta mtv
+        WHERE " . implode(' AND ', $whereDespacho) . "
     ) ";
 
     $vendedores = executeQuery($conectar, $ventasPeriodo . "
@@ -722,23 +828,24 @@ function reporteVentasPorVendedorCliente(): void
 
     $pagos = executeQuery($conectar, $ventasPeriodo . ", pagos_periodo AS (
         SELECT vp.vendedor_usuario_id, vp.vendedor,
-               pago.medio_pago, cuenta.nombre AS cuenta,
-               pago.monto
+               COALESCE(pago->>'medio_pago', 'Pago anterior') AS medio_pago,
+               COALESCE(pago->>'forma_pago', '') AS forma_pago,
+               COALESCE(pago->>'cuenta_nombre', '') AS cuenta,
+               COALESCE(NULLIF(pago->>'monto', '')::numeric, 0) AS monto
         FROM ventas_periodo vp
-        JOIN venta_pago pago ON pago.venta_id = vp.id
-        LEFT JOIN cuenta_receptora cuenta ON cuenta.id = pago.cuenta_receptora_id
+        CROSS JOIN LATERAL jsonb_array_elements(vp.pagos) AS detalle(pago)
+        UNION ALL
+        SELECT vp.vendedor_usuario_id, vp.vendedor, 'Pago anterior', '', '', vp.monto_total
+        FROM ventas_periodo vp
+        WHERE COALESCE(jsonb_array_length(vp.pagos), 0) = 0
     )
-        SELECT vendedor_usuario_id, vendedor, medio_pago,
-               CASE
-                   WHEN medio_pago = 'efectivo' THEN 'Caja / efectivo'
-                   WHEN cuenta IS NOT NULL THEN cuenta
-                   WHEN medio_pago IN ('yape', 'plin') THEN 'Billetera del vendedor'
-                   ELSE 'Cuenta no disponible'
-               END AS destino,
+        SELECT vendedor_usuario_id, vendedor,
+               medio_pago || CASE WHEN forma_pago <> '' THEN ' / ' || forma_pago ELSE '' END AS medio_pago,
+               COALESCE(NULLIF(cuenta, ''), 'Registro histórico') AS destino,
                ROUND(SUM(monto), 2) AS importe_total,
                COUNT(*) AS pagos
         FROM pagos_periodo
-        GROUP BY vendedor_usuario_id, vendedor, medio_pago, destino
+        GROUP BY vendedor_usuario_id, vendedor, medio_pago, forma_pago, destino
         ORDER BY vendedor, medio_pago, destino
     ", $params);
 
@@ -747,24 +854,13 @@ function reporteVentasPorVendedorCliente(): void
                UPPER(COALESCE(NULLIF(pago->>'moneda', ''), 'PEN')) AS moneda,
                COALESCE(NULLIF(pago->>'monto', '')::numeric, 0) AS monto
         FROM ventas_periodo vp
-        CROSS JOIN LATERAL jsonb_array_elements(
-            CASE
-                WHEN jsonb_typeof(vp.js_session #> '{venta_moneda,pagos}') = 'array'
-                    THEN vp.js_session #> '{venta_moneda,pagos}'
-                ELSE '[]'::jsonb
-            END
-        ) AS detalle(pago)
+        CROSS JOIN LATERAL jsonb_array_elements(vp.pagos) AS detalle(pago)
         UNION ALL
-        SELECT vp.id AS venta_id, 'PEN' AS moneda, pago.monto
+        SELECT vp.id AS venta_id,
+               UPPER(COALESCE(NULLIF(vp.js_session #>> '{venta_moneda,moneda_cobro}', ''), 'PEN')) AS moneda,
+               COALESCE(NULLIF(vp.js_session #>> '{venta_moneda,monto_total_cobro}', '')::numeric, vp.monto_total, 0) AS monto
         FROM ventas_periodo vp
-        JOIN venta_pago pago ON pago.venta_id = vp.id
-        WHERE COALESCE(jsonb_array_length(
-            CASE
-                WHEN jsonb_typeof(vp.js_session #> '{venta_moneda,pagos}') = 'array'
-                    THEN vp.js_session #> '{venta_moneda,pagos}'
-                ELSE '[]'::jsonb
-            END
-        ), 0) = 0
+        WHERE COALESCE(jsonb_array_length(vp.pagos), 0) = 0
     )
         SELECT moneda, ROUND(SUM(monto), 2) AS importe_total,
                COUNT(*) AS pagos, COUNT(DISTINCT venta_id) AS ventas
@@ -772,7 +868,6 @@ function reporteVentasPorVendedorCliente(): void
         GROUP BY moneda
         ORDER BY CASE moneda WHEN 'PEN' THEN 1 WHEN 'USD' THEN 2 WHEN 'EUR' THEN 3 ELSE 4 END, moneda
     ", $params);
-
     responderVenta(true, 'OK', [
         'vendedores' => $vendedores,
         'clientes' => $clientes,
@@ -834,19 +929,21 @@ function listarVendedoresVenta(): void
     responderVenta(true, 'OK', ['vendedores' => $vendedores]);
 }
 
-function listarCuentasReceptorasVenta(): void
+function listarCatalogosPagoVenta(): void
 {
-    $conectar = conectar_oll_BD();
-    $cuentas = executeQuery($conectar, "
-        SELECT id, nombre
-        FROM cuenta_receptora
-        WHERE activo IS TRUE
-        ORDER BY nombre
+    $db = conectar_oll_BD();
+    $medios = executeQuery($db, "SELECT id, nombre FROM medio_pago WHERE deleted_at IS NULL ORDER BY nombre");
+    $formas = executeQuery($db, "SELECT id, medio_pago_id, nombre FROM forma_pago WHERE deleted_at IS NULL ORDER BY nombre");
+    $cuentas = executeQuery($db, "
+        SELECT cp.id, cp.forma_pago_id, cp.moneda_id, cp.nombre, cp.titular, cp.numero_referencia,
+               UPPER(COALESCE(NULLIF(m.codigo, ''), 'PEN')) AS moneda_codigo
+        FROM cuenta_pago cp
+        LEFT JOIN moneda m ON m.id = cp.moneda_id
+        WHERE cp.deleted_at IS NULL
+        ORDER BY cp.nombre
     ");
-    responderVenta(true, 'OK', ['cuentas' => $cuentas]);
-}
-
-function consultarTipoCambioVenta(): void
+    responderVenta(true, 'OK', ['medios' => $medios, 'formas' => $formas, 'cuentas' => $cuentas]);
+}function consultarTipoCambioVenta(): void
 {
     $fecha = trim($_POST['fecha'] ?? '');
     $moneda = strtoupper(trim($_POST['moneda'] ?? 'USD'));
@@ -854,54 +951,6 @@ function consultarTipoCambioVenta(): void
         responderVenta(true, 'OK', ['tipo_cambio' => consultarTipoCambio($fecha, $moneda)]);
     } catch (Throwable $e) {
         responderVenta(false, $e->getMessage());
-    }
-}
-
-function crearCuentaReceptoraVenta(): void
-{
-    $nombre = trim($_POST['nombre'] ?? '');
-    $longitud = function_exists('mb_strlen') ? mb_strlen($nombre, 'UTF-8') : strlen($nombre);
-    if ($nombre === '' || $longitud > 100) {
-        responderVenta(false, 'Ingresa un nombre de cuenta de hasta 100 caracteres.');
-    }
-    $conectar = conectar_oll_BD();
-    try {
-        $stmt = $conectar->prepare("
-            INSERT INTO cuenta_receptora (nombre, activo)
-            VALUES (:nombre, TRUE)
-            RETURNING id, nombre
-        ");
-        $stmt->execute(['nombre' => $nombre]);
-        responderVenta(true, 'Cuenta agregada.', ['cuenta' => $stmt->fetch(PDO::FETCH_ASSOC) ?: null]);
-    } catch (PDOException $e) {
-        if (($e->errorInfo[0] ?? '') === '23505') {
-            responderVenta(false, 'Ya existe una cuenta con ese nombre.');
-        }
-        throw $e;
-    }
-}
-
-function editarCuentaReceptoraVenta(): void
-{
-    $id = (int)($_POST['id'] ?? 0);
-    $nombre = trim($_POST['nombre'] ?? '');
-    $longitud = function_exists('mb_strlen') ? mb_strlen($nombre, 'UTF-8') : strlen($nombre);
-    if ($id <= 0 || $nombre === '' || $longitud > 100) {
-        responderVenta(false, 'Selecciona una cuenta e ingresa un nombre de hasta 100 caracteres.');
-    }
-
-    $conectar = conectar_oll_BD();
-    try {
-        $stmt = $conectar->prepare("UPDATE cuenta_receptora SET nombre = :nombre WHERE id = :id RETURNING id, nombre");
-        $stmt->execute(['nombre' => $nombre, 'id' => $id]);
-        $cuenta = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$cuenta) responderVenta(false, 'La cuenta receptora ya no existe.');
-        responderVenta(true, 'Cuenta actualizada.', ['cuenta' => $cuenta]);
-    } catch (PDOException $e) {
-        if (($e->errorInfo[0] ?? '') === '23505') {
-            responderVenta(false, 'Ya existe una cuenta con ese nombre.');
-        }
-        throw $e;
     }
 }
 
@@ -1057,25 +1106,20 @@ function guardarVenta()
     ", ['id' => $vendedorId]);
     if (empty($vendedorValido)) responderVenta(false, 'El vendedor seleccionado no está activo o no puede registrar ventas.');
 
-    $metodosPagoPermitidos = ['efectivo', 'deposito', 'transferencia', 'yape', 'plin'];
     $pagos = [];
     foreach ($pagosInput as $pago) {
-        $medio = strtolower(trim((string)($pago['medio_pago'] ?? '')));
-        $cuentaId = (int)($pago['cuenta_receptora_id'] ?? 0);
+        $medioId = (int)($pago['medio_pago_id'] ?? 0);
+        $formaId = (int)($pago['forma_pago_id'] ?? 0);
+        $cuentaId = (int)($pago['cuenta_pago_id'] ?? 0);
         $monto = round((float)($pago['monto'] ?? 0), 2);
         $referencia = trim((string)($pago['referencia'] ?? ''));
-        if (!in_array($medio, $metodosPagoPermitidos, true) || $monto <= 0) {
+        if ($medioId <= 0 || $formaId <= 0 || $cuentaId <= 0 || $monto <= 0) {
             responderVenta(false, 'Revisa el medio de pago y el monto de cada pago.');
         }
-        $requiereCuenta = in_array($medio, ['deposito', 'transferencia'], true);
-        if ($requiereCuenta && $cuentaId <= 0) {
-            responderVenta(false, 'Selecciona la cuenta receptora del depósito o transferencia.');
-        }
-        $permiteCuenta = in_array($medio, ['deposito', 'transferencia', 'yape', 'plin'], true);
         $pagos[] = [
-            'medio_pago' => $medio,
-            // Yape/Plin pueden ir al vendedor (sin cuenta) o a una billetera de empresa.
-            'cuenta_receptora_id' => $permiteCuenta && $cuentaId > 0 ? $cuentaId : null,
+            'medio_pago_id' => $medioId,
+            'forma_pago_id' => $formaId,
+            'cuenta_pago_id' => $cuentaId,
             'monto' => $monto,
             'referencia' => $referencia !== '' ? $referencia : null,
         ];
@@ -1189,16 +1233,32 @@ function guardarVenta()
             $totalPagosPen += $pagoPen;
         }
         unset($pago);
-        foreach ($pagos as $pago) {
-            if ($pago['cuenta_receptora_id'] === null) continue;
+        foreach ($pagos as &$pago) {
             $cuentaValida = executeQuery($conectar, "
-                SELECT id FROM cuenta_receptora
-                WHERE id = :id AND activo IS TRUE
-            ", ['id' => $pago['cuenta_receptora_id']]);
-            if (empty($cuentaValida)) {
-                throw new RuntimeException('Una de las cuentas receptoras ya no está activa.');
+                SELECT cp.id, cp.forma_pago_id, cp.nombre AS cuenta_nombre, cp.titular,
+                       fp.nombre AS forma_pago, fp.medio_pago_id, mp.nombre AS medio_pago,
+                       UPPER(COALESCE(NULLIF(m.codigo, ''), 'PEN')) AS moneda_codigo
+                FROM cuenta_pago cp
+                JOIN forma_pago fp ON fp.id = cp.forma_pago_id AND fp.deleted_at IS NULL
+                JOIN medio_pago mp ON mp.id = fp.medio_pago_id AND mp.deleted_at IS NULL
+                LEFT JOIN moneda m ON m.id = cp.moneda_id
+                WHERE cp.id = :id AND cp.deleted_at IS NULL
+                FOR UPDATE OF cp
+            ", ['id' => $pago['cuenta_pago_id']]);
+            if (empty($cuentaValida)) throw new RuntimeException('La cuenta de pago seleccionada ya no está activa.');
+            $cuenta = $cuentaValida[0];
+            if ((int)$cuenta['forma_pago_id'] !== $pago['forma_pago_id'] || (int)$cuenta['medio_pago_id'] !== $pago['medio_pago_id']) {
+                throw new RuntimeException('La forma o el medio de pago no corresponde a la cuenta seleccionada.');
             }
+            if (strtoupper((string)$cuenta['moneda_codigo']) !== $moneda) {
+                throw new RuntimeException('La moneda de la cuenta debe coincidir con la moneda cobrada (' . $moneda . ').');
+            }
+            $pago['medio_pago'] = $cuenta['medio_pago'];
+            $pago['forma_pago'] = $cuenta['forma_pago'];
+            $pago['cuenta_nombre'] = $cuenta['cuenta_nombre'];
+            $pago['titular'] = $cuenta['titular'];
         }
+        unset($pago);
 
         $movimiento = obtenerMovimientoSesion('crear', [
             'vendedor_usuario_id' => $vendedorId,
@@ -1217,8 +1277,13 @@ function guardarVenta()
             'tipo_cambio' => $snapshotTipoCambio,
             'pagos' => array_map(static function (array $pago) use ($moneda): array {
                 return [
+                    'medio_pago_id' => $pago['medio_pago_id'],
                     'medio_pago' => $pago['medio_pago'],
-                    'cuenta_receptora_id' => $pago['cuenta_receptora_id'],
+                    'forma_pago_id' => $pago['forma_pago_id'],
+                    'forma_pago' => $pago['forma_pago'],
+                    'cuenta_pago_id' => $pago['cuenta_pago_id'],
+                    'cuenta_nombre' => $pago['cuenta_nombre'],
+                    'titular' => $pago['titular'],
                     'monto' => $pago['monto_moneda'],
                     'moneda' => $moneda,
                     'referencia' => $pago['referencia'],
@@ -1247,19 +1312,18 @@ function guardarVenta()
         $stmtCodigo->execute(['codigo' => $codigo, 'id' => $ventaId]);
 
         $stmtPago = $conectar->prepare("
-            INSERT INTO venta_pago
-                (venta_id, medio_pago, cuenta_receptora_id, monto, referencia, registrado_por_usuario_id)
+            INSERT INTO movimiento_pago
+                (venta_id, cuenta_pago_id, tipo_movimiento, monto, descripcion, referencia, created_at)
             VALUES
-                (:venta_id, :medio_pago, :cuenta_id, :monto, :referencia, :registrado_por)
+                (:venta_id, :cuenta_pago_id, 'INGRESO', :monto, :descripcion, :referencia, NOW())
         ");
         foreach ($pagos as $pago) {
             $stmtPago->execute([
                 'venta_id' => $ventaId,
-                'medio_pago' => $pago['medio_pago'],
-                'cuenta_id' => $pago['cuenta_receptora_id'],
-                'monto' => $pago['monto'],
+                'cuenta_pago_id' => $pago['cuenta_pago_id'],
+                'monto' => $pago['monto_moneda'],
+                'descripcion' => 'Venta ' . $codigo . ' · ' . $pago['medio_pago'] . ' · ' . $pago['forma_pago'] . ' · ' . $pago['cuenta_nombre'],
                 'referencia' => $pago['referencia'],
-                'registrado_por' => (int)($_SESSION['usuario_id'] ?? 0) ?: null,
             ]);
         }
 
@@ -1294,9 +1358,18 @@ function guardarVenta()
             }
         }
 
+        $serieNota = executeQuery($conectar, "SELECT nextval('public.nota_venta_transporte_numero_seq') AS numero");
+        $numeroNotaVenta = 'T001-' . str_pad((string)$serieNota[0]['numero'], 7, '0', STR_PAD_LEFT);
+        $movimiento['numero_nota_venta'] = $numeroNotaVenta;
+        executeNonQuery($conectar, 'UPDATE venta SET js_session=CAST(:session AS jsonb),js_historial=CAST(:historial AS jsonb) WHERE id=:id', [
+            'session' => json_encode($movimiento, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'historial' => json_encode([$movimiento], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'id' => $ventaId,
+        ]);
+
         $conectar->commit();
 
-        responderVenta(true, 'Venta registrada correctamente.', ['venta_id' => $ventaId, 'codigo' => $codigo]);
+        responderVenta(true, 'Venta registrada correctamente.', ['venta_id' => $ventaId, 'codigo' => $codigo, 'numero_nota_venta' => $numeroNotaVenta]);
     } catch (Throwable $e) {
         if ($conectar->inTransaction()) $conectar->rollBack();
         responderVenta(false, 'No se pudo registrar la venta: ' . $e->getMessage());
@@ -1317,6 +1390,29 @@ function anularVenta(int $id)
 
         if (!$venta) throw new RuntimeException('Venta no encontrada.');
         if ($venta['estado'] === 'anulada') throw new RuntimeException('Esta venta ya estaba anulada.');
+        $despachoAsignado = executeQuery($conectar, "SELECT 1 FROM movimiento_transporte_venta WHERE deleted_at IS NULL AND js_session->>'venta_id'=:venta_id LIMIT 1", ['venta_id' => (string)$id]);
+        if ($despachoAsignado) throw new RuntimeException('Esta venta ya está asignada a un despacho y no se puede anular desde aquí.');
+
+        $pagosRegistrados = executeQuery($conectar, "
+            SELECT cuenta_pago_id, monto, referencia, descripcion
+            FROM movimiento_pago
+            WHERE venta_id = :venta_id AND tipo_movimiento = 'INGRESO' AND deleted_at IS NULL
+            FOR UPDATE
+        ", ['venta_id' => $id]);
+        $stmtReversaPago = $conectar->prepare("
+            INSERT INTO movimiento_pago
+                (venta_id, cuenta_pago_id, tipo_movimiento, monto, descripcion, referencia, created_at)
+            VALUES (:venta_id, :cuenta_pago_id, 'EGRESO', :monto, :descripcion, :referencia, NOW())
+        ");
+        foreach ($pagosRegistrados as $pagoRegistrado) {
+            $stmtReversaPago->execute([
+                'venta_id' => $id,
+                'cuenta_pago_id' => $pagoRegistrado['cuenta_pago_id'],
+                'monto' => $pagoRegistrado['monto'],
+                'descripcion' => 'Anulación de venta ' . ($venta['codigo'] ?? ('#' . $id)),
+                'referencia' => $pagoRegistrado['referencia'],
+            ]);
+        }
 
         $items = json_decode($venta['js_items'], true) ?: [];
         foreach ($items as $item) {

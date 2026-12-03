@@ -47,6 +47,9 @@ include("header.php");
                 <option value="">Todos los estados</option>
                 <option value="completada">Completadas</option>
                 <option value="anulada">Anuladas</option>
+                <option value="en_ruta">En ruta</option>
+                <option value="entregada">Entregadas</option>
+                <option value="rechazada">Rechazadas</option>
             </select>
         </div>
     </div>
@@ -79,6 +82,7 @@ include("header.php");
             <thead>
                 <tr>
                     <th>Código</th>
+                    <th>Origen</th>
                     <th>Cliente</th>
                     <th>Fecha</th>
                     <th>Hora</th>
@@ -89,7 +93,7 @@ include("header.php");
                 </tr>
             </thead>
             <tbody id="tbodyListadoVentas">
-                <tr><td colspan="8" style="text-align:center;">Cargando...</td></tr>
+                <tr><td colspan="9" style="text-align:center;">Cargando...</td></tr>
             </tbody>
         </table>
     </div>
@@ -163,7 +167,7 @@ async function cargarListadoVentas() {
 
     const tbody = document.getElementById('tbodyListadoVentas');
     if (!json.success) {
-        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;">${json.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">${json.message}</td></tr>`;
         return;
     }
 
@@ -175,38 +179,37 @@ async function cargarListadoVentas() {
 function renderTablaVentas(ventas) {
     const tbody = document.getElementById('tbodyListadoVentas');
     if (ventas.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">No hay ventas en este período.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">No hay ventas en este período.</td></tr>';
         return;
     }
 
     tbody.innerHTML = ventas.map(v => {
-        const badgeEstado = v.estado === 'anulada'
-            ? '<span class="badge bg-secondary">Anulada</span>'
-            : '<span class="badge bg-success">Completada</span>';
+        const badgeEstado = v.origen === 'DESPACHO'
+            ? (v.estado_despacho === 'E' ? '<span class="badge bg-success">Entregada</span>' : v.estado_despacho === 'R' ? '<span class="badge bg-danger">Rechazada</span>' : '<span class="badge bg-warning text-dark">En ruta</span>')
+            : (v.estado === 'anulada' ? '<span class="badge bg-secondary">Anulada</span>' : '<span class="badge bg-success">Completada</span>');
 
         const fechaObj = new Date(v.fecha_venta);
         const fecha = fechaObj.toLocaleDateString('es-PE');
         const hora  = fechaObj.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
 
+        const origen = v.origen === 'DESPACHO'
+            ? '<span class="badge text-bg-primary">Despacho</span>'
+            : `<span class="badge text-bg-info">Punto de venta</span>${v.despacho_uid ? '<div class="small text-muted mt-1">Asignada a despacho</div>' : ''}`;
+        const acciones = v.origen === 'DESPACHO'
+            ? `<a class="pc-icon-btn" href="${TICKET_PDF_URL}?despacho=${encodeURIComponent(v.despacho_uid || '')}" target="_blank" rel="noopener" title="Ver ticket de carga"><i class="fa-solid fa-file-pdf"></i></a>${v.estado_despacho === 'E' ? `<a class="pc-icon-btn" href="${TICKET_PDF_URL}?despacho=${encodeURIComponent(v.despacho_uid || '')}&documento=nota_venta" target="_blank" rel="noopener" title="Ver nota de venta"><i class="fa-solid fa-receipt"></i></a>` : ''}`
+            : `<button class="pc-icon-btn" onclick="imprimirTicketVenta(${Number(v.id)})" title="Ver ticket (PDF)"><i class="fa-solid fa-file-pdf"></i></button>${v.estado !== 'anulada' ? `<a class="pc-icon-btn" href="${TICKET_PDF_URL}?id=${Number(v.id)}&documento=nota_venta" target="_blank" rel="noopener" title="Ver nota de venta"><i class="fa-solid fa-receipt"></i></a>` : ''}${v.estado !== 'anulada' && !v.despacho_uid ? `<button class="pc-icon-btn" onclick="anularVenta(${Number(v.id)})" title="Anular"><i class="fa-solid fa-ban"></i></button>` : ''}${v.despacho_uid ? `<a class="pc-icon-btn" href="${TICKET_PDF_URL}?despacho=${encodeURIComponent(v.despacho_uid)}" target="_blank" rel="noopener" title="Ver ticket de carga"><i class="fa-solid fa-truck"></i></a>` : ''}`;
+
         return `
         <tr>
             <td data-label="Código"><b>${v.codigo}</b></td>
+            <td data-label="Origen">${origen}</td>
             <td data-label="Cliente">${v.cliente_nombre}</td>
             <td data-label="Fecha">${fecha}</td>
             <td data-label="Hora">${hora}</td>
             <td data-label="Ítems">${v.items_count}</td>
             <td data-label="Monto de venta"><strong>${formatearMoneda(v.monto_total, 'PEN')}</strong>${(v.moneda_cobro || 'PEN') !== 'PEN' ? `<div class="small text-muted">Cobro ${formatearMoneda(v.monto_total_cobro ?? v.monto_total, v.moneda_cobro)}</div>` : ''}</td>
             <td data-label="Estado">${badgeEstado}</td>
-            <td data-label="Acciones" class="pc-td-acciones">
-                <button class="pc-icon-btn" onclick="imprimirTicketVenta(${v.id})" title="Ver ticket (PDF)">
-                    <i class="fa-solid fa-file-pdf"></i>
-                </button>
-                ${v.estado !== 'anulada'
-                    ? `<button class="pc-icon-btn" onclick="anularVenta(${v.id})" title="Anular">
-                           <i class="fa-solid fa-ban"></i></button>`
-                    : ''
-                }
-            </td>
+            <td data-label="Acciones" class="pc-td-acciones">${acciones}</td>
         </tr>`;
     }).join('');
 }
@@ -222,6 +225,7 @@ function renderResumen(ventas) {
             countAnuladas++;
             return;
         }
+        if (v.estado !== 'completada') return;
         countCompletadas++;
         const monto = Number(v.monto_total) || 0;
         totalCompletadas += monto;

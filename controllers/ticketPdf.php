@@ -49,6 +49,9 @@ $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 $sesionDespacho = [];
 $despachoUid = strtolower(trim((string)($_GET['despacho'] ?? '')));
 $esTraslado = preg_match('/^[a-f0-9]{32}$/', $despachoUid) === 1;
+$esNotaVentaTraslado = $esTraslado && strtolower(trim((string)($_GET['documento'] ?? ''))) === 'nota_venta';
+$esNotaVentaPuntoVenta = !$esTraslado && strtolower(trim((string)($_GET['documento'] ?? ''))) === 'nota_venta';
+$esNotaVenta = $esNotaVentaTraslado || $esNotaVentaPuntoVenta;
 if (!$esTraslado && $id <= 0) {
     http_response_code(400);
     die('Venta inválida.');
@@ -66,8 +69,20 @@ if ($esTraslado) {
     if (empty($result)) { http_response_code(404); die('Carga no encontrada.'); }
     $venta = $result[0];
     $sesionDespacho = json_decode((string)($venta['js_session'] ?? '{}'), true) ?: [];
+    if ($esNotaVentaTraslado && strtoupper((string)$venta['estado']) !== 'E') { http_response_code(409); die('La nota de venta estará disponible cuando el despacho se registre como entregado.'); }
+    if ($esNotaVentaTraslado && !empty($sesionDespacho['entregado_at'])) $venta['fecha_venta'] = date('Y-m-d H:i:s', strtotime((string)$sesionDespacho['entregado_at']));
+    if ($esNotaVentaTraslado && empty($sesionDespacho['numero_nota_venta'])) {
+        $serie = executeQuery($conectar, "SELECT nextval('public.nota_venta_transporte_numero_seq') AS numero");
+        $sesionDespacho['numero_nota_venta'] = 'T001-' . str_pad((string)$serie[0]['numero'], 7, '0', STR_PAD_LEFT);
+        executeNonQuery($conectar, "UPDATE movimiento_transporte_venta SET js_session=CAST(:session AS jsonb),update_at=NOW() WHERE js_session->>'registro_uid'=:uid AND deleted_at IS NULL", ['session'=>json_encode($sesionDespacho,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'uid'=>$despachoUid]);
+    }
+    if (!$esNotaVentaTraslado && empty($sesionDespacho['numero_ticket_carga'])) {
+        $serie = executeQuery($conectar, "SELECT nextval('public.ticket_carga_transporte_numero_seq') AS numero");
+        $sesionDespacho['numero_ticket_carga'] = 'C001-' . str_pad((string)$serie[0]['numero'], 7, '0', STR_PAD_LEFT);
+        executeNonQuery($conectar, "UPDATE movimiento_transporte_venta SET js_session=CAST(:session AS jsonb),update_at=NOW() WHERE js_session->>'registro_uid'=:uid AND deleted_at IS NULL", ['session'=>json_encode($sesionDespacho,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),'uid'=>$despachoUid]);
+    }
     $vendedorDespacho = $sesionDespacho['vendedor']['nombre'] ?? 'No registrado';
-    $venta['codigo'] = 'CARGA-' . strtoupper(substr($despachoUid, 0, 8));
+    $venta['codigo'] = $esNotaVentaTraslado ? (string)$sesionDespacho['numero_nota_venta'] : (string)$sesionDespacho['numero_ticket_carga'];
     $venta['monto_total'] = (float)($sesionDespacho['monto_total_pen'] ?? 0);
     $venta['vendedor_nombre'] = $vendedorDespacho;
     $venta['cliente_ruc'] = $venta['cliente_ruc'] === '99999999' ? '' : $venta['cliente_ruc'];
@@ -78,7 +93,7 @@ if ($esTraslado) {
     $monedaVenta = 'PEN';
     $tipoCambioVenta = $sesionDespacho['tipo_cambio'] ?? [];
     $pagosMonedaVenta = $sesionDespacho['pagos'] ?? [];
-    $pagos = array_map(static fn($p) => ['medio_pago'=>$p['medio_pago']??'','monto'=>$p['monto']??0,'referencia'=>$p['referencia']??'','cuenta_nombre'=>$p['cuenta_nombre']??''], $pagosMonedaVenta);
+    $pagos = array_map(static fn($p) => ['medio_pago'=>$p['medio_pago']??'','forma_pago'=>$p['forma_pago']??'','monto'=>$p['monto']??0,'referencia'=>$p['referencia']??'','cuenta_nombre'=>$p['cuenta_nombre']??'','titular'=>$p['cuenta_titular']??''], $pagosMonedaVenta);
     $venta['estado'] = strtoupper((string)$venta['estado']) === 'R' ? 'rechazada' : (strtoupper((string)$venta['estado']) === 'E' ? 'entregada' : 'en ruta');
 } else {
     $result = executeQuery($conectar, "
@@ -98,18 +113,32 @@ if (empty($result)) {
 
     $venta = $result[0];
     $items = json_decode($venta['js_items'], true) ?: [];
-    $datosMonedaVenta = (json_decode($venta['js_session'] ?? '{}', true)['venta_moneda'] ?? []);
+    $sesionVentaPOS = json_decode((string)($venta['js_session'] ?? '{}'), true) ?: [];
+    if ($esNotaVentaPuntoVenta) {
+        if (empty($sesionVentaPOS['numero_nota_venta'])) {
+            $serie = executeQuery($conectar, "SELECT nextval('public.nota_venta_transporte_numero_seq') AS numero");
+            $sesionVentaPOS['numero_nota_venta'] = 'T001-' . str_pad((string)$serie[0]['numero'], 7, '0', STR_PAD_LEFT);
+            executeNonQuery($conectar, 'UPDATE venta SET js_session=CAST(:session AS jsonb) WHERE id=:id', [
+                'session' => json_encode($sesionVentaPOS, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'id' => $id,
+            ]);
+        }
+        $venta['codigo'] = (string)$sesionVentaPOS['numero_nota_venta'];
+    }
+    $datosMonedaVenta = ($sesionVentaPOS['venta_moneda'] ?? []);
     $monedaCobro = strtoupper((string)($datosMonedaVenta['moneda_cobro'] ?? $datosMonedaVenta['moneda'] ?? 'PEN'));
     $monedaVenta = strtoupper((string)($datosMonedaVenta['moneda_precio'] ?? $datosMonedaVenta['moneda'] ?? 'PEN'));
     $tipoCambioVenta = $datosMonedaVenta['tipo_cambio'] ?? [];
     $pagosMonedaVenta = $datosMonedaVenta['pagos'] ?? [];
-    $pagos = executeQuery($conectar, "
-    SELECT pago.medio_pago, pago.monto, pago.referencia, cuenta.nombre AS cuenta_nombre
-    FROM venta_pago pago
-    LEFT JOIN cuenta_receptora cuenta ON cuenta.id = pago.cuenta_receptora_id
-    WHERE pago.venta_id = :venta_id
-    ORDER BY pago.id
-", ['venta_id' => $id]);
+    $pagos = array_map(static fn($p) => [
+            'medio_pago' => $p['medio_pago'] ?? 'Pago anterior',
+            'forma_pago' => $p['forma_pago'] ?? '',
+            'monto' => $p['monto'] ?? 0,
+            'referencia' => $p['referencia'] ?? '',
+            'cuenta_nombre' => $p['cuenta_nombre'] ?? '',
+            'titular' => $p['titular'] ?? '',
+            'moneda' => $p['moneda'] ?? $monedaCobro,
+        ], $pagosMonedaVenta);
 }
 if ($esTraslado) {
     $datosMonedaVenta = ['tipo_cambio'=>$tipoCambioVenta,'pagos'=>$pagosMonedaVenta,'monto_total_cobro'=>(float)($sesionDespacho['monto_total_cobro']??$venta['monto_total'])];
@@ -685,7 +714,7 @@ if ($esElectronico) {
     $tituloDoc = $sunat['tipo'] === '01' ? 'FACTURA ELECTRÓNICA' : 'BOLETA DE VENTA ELECTRÓNICA';
     $numeroDoc = $sunat['serie'] . '-' . str_pad((string)$sunat['numero'], 8, '0', STR_PAD_LEFT);
 } else {
-    $tituloDoc = $esTraslado ? 'NOTA INTERNA DE CARGA' : 'NOTA DE VENTA';
+    $tituloDoc = $esNotaVenta ? 'NOTA DE VENTA' : ($esTraslado ? 'NOTA INTERNA DE CARGA' : 'NOTA DE VENTA');
     $numeroDoc = (string)$venta['codigo'];
 }
 
@@ -717,7 +746,7 @@ foreach ($etiquetas as $e) {
 }
 $xValor += 6;
 
-ticketFilaDato($t, $esTraslado ? 'Fecha carga:' : 'Fecha emisión:', date('d/m/Y  H:i', strtotime($venta['fecha_venta'])), $xValor);
+ticketFilaDato($t, $esNotaVentaTraslado ? 'Fecha entrega:' : ($esTraslado ? 'Fecha carga:' : 'Fecha emisión:'), date('d/m/Y  H:i', strtotime($venta['fecha_venta'])), $xValor);
 ticketFilaDato($t, 'Cliente:', (string)$venta['cliente_nombre'], $xValor);
 if ($docCliente !== '') {
     ticketFilaDato($t, $etiquetaDoc, $docCliente, $xValor);
@@ -736,18 +765,33 @@ $nombresMedioPago = [
     'plin' => 'Plin',
 ];
 foreach ($pagos as $indicePago => $pago) {
-    $medio = $nombresMedioPago[$pago['medio_pago']] ?? ucfirst((string)$pago['medio_pago']);
+    $medioOriginal = (string)($pago['medio_pago'] ?? 'Pago');
+    $medio = $nombresMedioPago[strtolower($medioOriginal)] ?? ucfirst(function_exists('mb_strtolower') ? mb_strtolower($medioOriginal, 'UTF-8') : strtolower($medioOriginal));
+    if (!empty($pago['forma_pago'])) $medio .= ' / ' . (string)$pago['forma_pago'];
     $destino = trim((string)($pago['cuenta_nombre'] ?? ''));
-    if ($destino === '' && in_array($pago['medio_pago'], ['yape', 'plin'], true)) {
-        $destino = 'del vendedor';
-    }
+    if (!empty($pago['titular'])) $destino .= ($destino !== '' ? ' · ' : '') . (string)$pago['titular'];
+    if ($destino === '' && in_array(strtolower((string)$pago['medio_pago']), ['yape', 'plin'], true)) $destino = 'del vendedor';
     $pagoMoneda = strtoupper((string)($pagosMonedaVenta[$indicePago]['moneda'] ?? $monedaCobro));
     $montoPagoImpreso = (float)($pagosMonedaVenta[$indicePago]['monto'] ?? $pago['monto']);
     $textoPago = $medio . ($destino !== '' ? ' · ' . $destino : '') . ': ' . ticketPrefijoMoneda($pagoMoneda) . ' ' . number_format($montoPagoImpreso, 2);
     ticketFilaDato($t, 'Pago:', $textoPago, $xValor);
 }
 if (!$pagos) {
-    ticketFilaDato($t, 'Pago:', 'No registrado', $xValor);
+    ticketFilaDato($t, 'Pago:', $esNotaVentaTraslado ? 'Pendiente de cobro' : 'No registrado', $xValor);
+}
+if ($esNotaVenta) {
+    if ($esNotaVentaTraslado) {
+        $totalNota = (float)($sesionDespacho['monto_total_cobro'] ?? 0);
+        $pagadoNota = (float)($sesionDespacho['monto_pagado'] ?? array_sum(array_map(static fn($p) => (float)($p['monto'] ?? 0), $pagosMonedaVenta)));
+        $saldoNota = max(0, (float)($sesionDespacho['saldo_pendiente'] ?? ($totalNota - $pagadoNota)));
+    } else {
+        $totalNota = (float)($datosMonedaVenta['monto_total_cobro'] ?? $datosMonedaVenta['monto_total_moneda'] ?? $montoTotalPen);
+        $pagadoNota = array_sum(array_map(static fn($p) => (float)($p['monto'] ?? 0), $pagosMonedaVenta));
+        $saldoNota = max(0, round($totalNota - $pagadoNota, 2));
+    }
+    ticketFilaDato($t, 'Total venta:', ticketPrefijoMoneda($monedaCobro) . ' ' . number_format($totalNota, 2), $xValor);
+    ticketFilaDato($t, 'Total pagado:', ticketPrefijoMoneda($monedaCobro) . ' ' . number_format($pagadoNota, 2), $xValor);
+    ticketFilaDato($t, 'Saldo pendiente:', ticketPrefijoMoneda($monedaCobro) . ' ' . number_format($saldoNota, 2), $xValor);
 }
 if ($monedaCobro !== 'PEN') {
     $tasaDatoTicket = (float)($tipoCambioVenta['tasa_aplicada'] ?? $tipoCambioVenta['venta'] ?? 0);
@@ -869,9 +913,9 @@ if ($esElectronico) {
 
 // ── Pie ──────────────────────────────────────────────────────────────────────
 $t->y += 10;
-$t->parrafo($esTraslado ? 'Control de carga y entrega' : '¡Gracias por su compra!', 10, true, 'center', 13);
+$t->parrafo($esNotaVentaTraslado ? 'Venta registrada por despacho' : ($esTraslado ? 'Control de carga y entrega' : ($esNotaVentaPuntoVenta ? 'Venta registrada en Punto de Venta' : '¡Gracias por su compra!')), 10, true, 'center', 13);
 if (!$esElectronico) {
-    $t->parrafo($esTraslado ? 'Documento interno de traslado · no es comprobante tributario ni registra pago en Punto de Venta' : 'Documento interno · no válido como comprobante de pago', 6.5, false, 'center', 9);
+    $t->parrafo($esNotaVenta ? 'Nota de venta interna · no es comprobante tributario' : ($esTraslado ? 'Documento interno de traslado · no es comprobante tributario ni registra pago en Punto de Venta' : 'Documento interno · no válido como comprobante de pago'), 6.5, false, 'center', 9);
 }
 
 $pdf = $t->generar(18.0);

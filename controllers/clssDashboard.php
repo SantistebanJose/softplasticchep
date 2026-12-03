@@ -69,9 +69,8 @@ function enviarResumenDashboard(array $usuario): void
                      THEN vp.js_session #> '{venta_moneda,pagos}' ELSE '[]'::jsonb END
             ) AS detalle(pago)
             UNION ALL
-            SELECT 'PEN', pago.monto
+            SELECT 'PEN', COALESCE(vp.monto_total, 0)
             FROM ventas_periodo vp
-            JOIN venta_pago pago ON pago.venta_id = vp.id
             WHERE COALESCE(jsonb_array_length(
                 CASE WHEN jsonb_typeof(vp.js_session #> '{venta_moneda,pagos}') = 'array'
                      THEN vp.js_session #> '{venta_moneda,pagos}' ELSE '[]'::jsonb END
