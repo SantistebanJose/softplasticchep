@@ -57,9 +57,10 @@ function enviarResumenDashboard(array $usuario): void
                             ) END) AS monto_total_pen
             FROM movimiento_transporte_venta mv
             WHERE mv.deleted_at IS NULL
-              AND mv.estado IN ('C', 'E')
-              AND mv.fecha_venta >= CAST(:desde AS date)
-              AND mv.fecha_venta < CAST(:hasta AS date)
+              AND mv.estado = 'E'
+              AND COALESCE(mv.js_session->>'origen', '') <> 'PUNTO_VENTA'
+              AND COALESCE((mv.js_session->>'entregado_at')::timestamp::date, mv.created_at::date) >= CAST(:desde AS date)
+              AND COALESCE((mv.js_session->>'entregado_at')::timestamp::date, mv.created_at::date) < CAST(:hasta AS date)
         ), pagos_moneda AS (
             SELECT UPPER(COALESCE(NULLIF(pago->>'moneda', ''), 'PEN')) AS moneda,
                    COALESCE(NULLIF(pago->>'monto', '')::numeric, 0) AS monto
@@ -69,13 +70,6 @@ function enviarResumenDashboard(array $usuario): void
                      THEN vp.js_session #> '{venta_moneda,pagos}' ELSE '[]'::jsonb END
             ) AS detalle(pago)
             UNION ALL
-            SELECT 'PEN', COALESCE(vp.monto_total, 0)
-            FROM ventas_periodo vp
-            WHERE COALESCE(jsonb_array_length(
-                CASE WHEN jsonb_typeof(vp.js_session #> '{venta_moneda,pagos}') = 'array'
-                     THEN vp.js_session #> '{venta_moneda,pagos}' ELSE '[]'::jsonb END
-            ), 0) = 0
-            UNION ALL
             SELECT UPPER(COALESCE(NULLIF(pago->>'moneda', ''), dp.moneda, 'PEN')) AS moneda,
                    COALESCE(NULLIF(pago->>'monto', '')::numeric, 0) AS monto
             FROM despachos_periodo dp
@@ -83,13 +77,6 @@ function enviarResumenDashboard(array $usuario): void
                 CASE WHEN jsonb_typeof(dp.js_session->'pagos') = 'array'
                      THEN dp.js_session->'pagos' ELSE '[]'::jsonb END
             ) AS detalle(pago)
-            UNION ALL
-            SELECT UPPER(COALESCE(dp.moneda, 'PEN')), COALESCE(dp.monto, 0)
-            FROM despachos_periodo dp
-            WHERE COALESCE(jsonb_array_length(
-                CASE WHEN jsonb_typeof(dp.js_session->'pagos') = 'array'
-                     THEN dp.js_session->'pagos' ELSE '[]'::jsonb END
-            ), 0) = 0
         )
         SELECT (SELECT COUNT(*) FROM ventas_periodo) + (SELECT COUNT(*) FROM despachos_periodo) AS ventas,
                (SELECT ROUND(COALESCE(SUM(monto_total), 0), 2) FROM ventas_periodo)

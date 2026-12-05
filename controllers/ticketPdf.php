@@ -13,9 +13,9 @@
  * logo embebido como imagen RGB usando la extensión GD, que ya viene
  * incluida en casi cualquier instalación de PHP).
  *
- * Diseño pensado para impresoras térmicas: solo negro y blanco (nada de
- * grises que se vean punteados), texto alineado por ancho real de letra
- * (no por cantidad de caracteres) y cajas negras para lo importante.
+ * Diseño pensado para impresoras térmicas: fondo blanco, texto negro,
+ * encabezados centrados, separadores discretos y columnas alineadas bajo
+ * su título (sin cajas ni rellenos).
  */
 
 require_once __DIR__ . '/bd.php';
@@ -52,6 +52,7 @@ $esTraslado = preg_match('/^[a-f0-9]{32}$/', $despachoUid) === 1;
 $esNotaVentaTraslado = $esTraslado && strtolower(trim((string)($_GET['documento'] ?? ''))) === 'nota_venta';
 $esNotaVentaPuntoVenta = !$esTraslado && strtolower(trim((string)($_GET['documento'] ?? ''))) === 'nota_venta';
 $esNotaVenta = $esNotaVentaTraslado || $esNotaVentaPuntoVenta;
+$esTicketCarga = $esTraslado && !$esNotaVentaTraslado;
 if (!$esTraslado && $id <= 0) {
     http_response_code(400);
     die('Venta inválida.');
@@ -418,6 +419,33 @@ final class TicketPdf
         );
     }
 
+    /** Línea corta centrada (separador discreto, como en el ticket de la librería). */
+    public function lineaCentrada(float $yTop, float $w, float $grosor = 0.8): void
+    {
+        $x1 = ($this->ancho - $w) / 2;
+        $this->ops .= sprintf(
+            "q 0 G %.2F w [] 0 d %.2F %.2F m %.2F %.2F l S Q\n",
+            $grosor,
+            $x1,
+            -$yTop,
+            $x1 + $w,
+            -$yTop
+        );
+    }
+
+    /** Línea vertical (separador de columnas) desde $yTop hacia abajo $h puntos. */
+    public function lineaV(float $x, float $yTop, float $h, float $grosor = 0.7): void
+    {
+        $this->ops .= sprintf(
+            "q 0 G %.2F w [] 0 d %.2F %.2F m %.2F %.2F l S Q\n",
+            $grosor,
+            $x,
+            -$yTop,
+            $x,
+            -($yTop + $h)
+        );
+    }
+
     public function rectRelleno(float $x, float $yTop, float $w, float $h): void
     {
         $this->ops .= sprintf("q 0 g %.2F %.2F %.2F %.2F re f Q\n", $x, -($yTop + $h), $w, $h);
@@ -705,11 +733,11 @@ if (EMPRESA_TELEFONO !== '') {
     $t->parrafo('Tel. ' . EMPRESA_TELEFONO, 7.5, false, 'center', 10);
 }
 
+$t->y += 2;
+$t->parrafo('R.U.C. ' . EMPRESA_RUC, 9.5, true, 'center', 13);
 $t->y += 4;
-$t->lineaH($t->y, true);
-$t->y += 10;
 
-// ── Caja SUNAT: RUC + tipo de comprobante + serie-número ─────────────────────
+// ── Tipo de comprobante + serie-número (centrados, sin caja) ─────────────────
 if ($esElectronico) {
     $tituloDoc = $sunat['tipo'] === '01' ? 'FACTURA ELECTRÓNICA' : 'BOLETA DE VENTA ELECTRÓNICA';
     $numeroDoc = $sunat['serie'] . '-' . str_pad((string)$sunat['numero'], 8, '0', STR_PAD_LEFT);
@@ -718,28 +746,33 @@ if ($esElectronico) {
     $numeroDoc = (string)$venta['codigo'];
 }
 
-$altoCaja = 60.0;
-$cajaY    = $t->y;
-$t->rectBorde($xL, $cajaY, $anchoU, $altoCaja, 1.3);
+$sizeTitulo = $t->ajustar($tituloDoc, 12, true, $anchoU, 8);
+$t->texto($tituloDoc, $sizeTitulo, true, 'center');
+$t->y += $sizeTitulo + 5;
+$sizeNumero = $t->ajustar($numeroDoc, 13, true, $anchoU, 8);
+$t->texto($numeroDoc, $sizeNumero, true, 'center');
+$t->y += $sizeNumero + 9;
 
-$t->y = $cajaY + 8;
-$t->texto('R.U.C. ' . EMPRESA_RUC, 9.5, true, 'center');
-$t->y = $cajaY + 23;
-$t->texto($tituloDoc, $t->ajustar($tituloDoc, 9.5, true, $anchoU - 16), true, 'center');
-$t->y = $cajaY + 37;
-$t->texto($numeroDoc, $t->ajustar($numeroDoc, 16, true, $anchoU - 16), true, 'center');
-
-$t->y = $cajaY + $altoCaja + 7;
+$t->lineaCentrada($t->y, 150.0, 0.8);
+$t->y += 9;
 
 if ($venta['estado'] === 'anulada') {
-    $t->rectRelleno($xL, $t->y, $anchoU, 20);
-    $t->y += 6;
-    $t->texto('*** VENTA ANULADA ***', 10, true, 'center', null, null, true);
-    $t->y += 14 + 7;
+    $t->texto('*** VENTA ANULADA ***', 11, true, 'center');
+    $t->y += 18;
 }
 
 // ── Datos de la operación y del adquirente ───────────────────────────────────
 $etiquetas = ['Fecha emisión:', 'Cliente:', $etiquetaDoc, 'Moneda:', 'Vendedor:', 'Pago:', 'Tipo cambio:'];
+if ($esTraslado) {
+    $etiquetas[] = 'Fecha entrega:';
+    $etiquetas[] = 'Estado:';
+    $etiquetas[] = 'Parada:';
+}
+if ($esNotaVenta) {
+    $etiquetas[] = 'Total venta:';
+    $etiquetas[] = 'Total pagado:';
+    $etiquetas[] = 'Saldo pendiente:';
+}
 $xValor = $xL;
 foreach ($etiquetas as $e) {
     $xValor = max($xValor, $xL + $t->medir($e, 8, true));
@@ -751,7 +784,7 @@ ticketFilaDato($t, 'Cliente:', (string)$venta['cliente_nombre'], $xValor);
 if ($docCliente !== '') {
     ticketFilaDato($t, $etiquetaDoc, $docCliente, $xValor);
 }
-ticketFilaDato($t, 'Moneda:', $monedaVenta, $xValor);
+if (!$esTicketCarga) ticketFilaDato($t, 'Moneda:', $monedaVenta, $xValor);
 ticketFilaDato($t, 'Vendedor:', (string)$venta['vendedor_nombre'], $xValor);
 if ($esTraslado) {
     ticketFilaDato($t, 'Estado:', strtoupper((string)$venta['estado']), $xValor);
@@ -764,6 +797,7 @@ $nombresMedioPago = [
     'yape' => 'Yape',
     'plin' => 'Plin',
 ];
+if (!$esTicketCarga) {
 foreach ($pagos as $indicePago => $pago) {
     $medioOriginal = (string)($pago['medio_pago'] ?? 'Pago');
     $medio = $nombresMedioPago[strtolower($medioOriginal)] ?? ucfirst(function_exists('mb_strtolower') ? mb_strtolower($medioOriginal, 'UTF-8') : strtolower($medioOriginal));
@@ -778,6 +812,7 @@ foreach ($pagos as $indicePago => $pago) {
 }
 if (!$pagos) {
     ticketFilaDato($t, 'Pago:', $esNotaVentaTraslado ? 'Pendiente de cobro' : 'No registrado', $xValor);
+}
 }
 if ($esNotaVenta) {
     if ($esNotaVentaTraslado) {
@@ -800,15 +835,40 @@ if ($monedaCobro !== 'PEN') {
     }
 }
 
-$t->y += 5;
+$t->y += 4;
 
-// ── Cabecera de la tabla de ítems (barra negra con letras blancas) ───────────
-$barraY = $t->y;
-$t->rectRelleno($xL, $barraY, $anchoU, 15);
-$t->y = $barraY + 4.7;
-$t->texto('CANT. / DESCRIPCIÓN / P. UNIT.', 7, true, 'left', $xL + 5, null, true);
-$t->texto('IMPORTE', 7, true, 'right', null, $xR - 5, true);
-$t->y = $barraY + 15 + 8;
+// ── Tabla de ítems: limpia, sin cajas; cada columna alineada bajo su título ──
+if ($esTicketCarga) {
+    //            CANT.        UNID.         PRODUCTO
+    $colX     = [$xL, $xL + 40, $xL + 98, $xR];
+    $titulos  = ['CANT.', 'UNID.', 'PRODUCTO'];
+    $alineas  = ['center', 'center', 'left'];
+    $colDet   = 2;
+} else {
+    //            DESCRIPCIÓN    CANT.            P.U              TOTAL
+    $colX     = [$xL, $xR - 128, $xR - 98, $xR - 52, $xR];
+    $titulos  = ['DESCRIPCIÓN', 'CANT.', 'P.U', 'TOTAL'];
+    $alineas  = ['left', 'center', 'right', 'right'];
+    $colDet   = 0;
+}
+$ultimaCol = count($alineas) - 1;
+$zonaCol = static function (int $i) use ($colX, $alineas, $ultimaCol): array {
+    return [
+        $colX[$i] + ($alineas[$i] === 'left' ? 0 : 1),
+        $colX[$i + 1] - ($alineas[$i] === 'right' && $i === $ultimaCol ? 0 : 3),
+    ];
+};
+
+// Cabecera: línea arriba y abajo, títulos en negrita
+$t->lineaH($t->y, false, 0.8);
+$t->y += 5;
+foreach ($titulos as $i => $titulo) {
+    [$zx1, $zx2] = $zonaCol($i);
+    $t->texto($titulo, 7.5, true, $alineas[$i], $zx1, $zx2);
+}
+$t->y += 12;
+$t->lineaH($t->y, false, 0.5);
+$t->y += 7;
 
 // ── Ítems ────────────────────────────────────────────────────────────────────
 $totalItems = count($items);
@@ -822,39 +882,67 @@ foreach ($items as $it) {
         $color = '';
     }
 
-    $cantidadTxt = ticketNumero((float)($it['cantidad'] ?? 0));
-    $unidad      = trim((string)($it['unidad_venta_corto'] ?? ''));
-    if ($unidad !== '') {
-        $cantidadTxt .= ' ' . $unidad;
-    }
+    $cantNum = ticketNumero((float)($it['cantidad'] ?? 0));
+    $unidad  = trim((string)($it['unidad_venta_corto'] ?? ''));
     $precioItem = (float)($monedaVenta === 'PEN' ? ($it['precio_unitario'] ?? 0) : ($it['precio_unitario_moneda'] ?? $it['precio_unitario'] ?? 0));
     $subtotalItem = (float)($monedaVenta === 'PEN' ? ($it['subtotal'] ?? 0) : ($it['subtotal_moneda'] ?? $it['subtotal'] ?? 0));
     $precioTxt   = $simboloMonedaVenta . ' ' . number_format($precioItem, 2);
     $subtotalTxt = $simboloMonedaVenta . ' ' . number_format($subtotalItem, 2);
 
-    $t->parrafo($nombre, 8.5, true, 'left', 11);
-    if ($color !== '') {
-        $t->parrafo('Color: ' . $color, 7.5, false, 'left', 10);
-    }
-    $t->y += 2;
+    [$dx1, $dx2] = $zonaCol($colDet);
+    $sizeNom  = $esTicketCarga ? 9.0 : 8.0;
+    $interNom = $sizeNom + 2.5;
+    $altoNombre = count($t->envolver($nombre, $sizeNom, $esTicketCarga, $dx2 - $dx1)) * $interNom;
+    $altoColor  = $color !== '' ? count($t->envolver('Color: ' . $color, 7, false, $dx2 - $dx1)) * 9.5 : 0.0;
+    $filaY = $t->y;
 
-    // cantidad unidad × precio unitario ........................ importe
-    $t->texto($cantidadTxt . '  ×  ' . $precioTxt, 8, false, 'left');
-    $t->texto($subtotalTxt, 9, true, 'right');
-    $t->y += 13;
+    if ($esTicketCarga) {
+        [$cx1, $cx2] = $zonaCol(0);
+        $t->texto($cantNum, 10, true, 'center', $cx1, $cx2);
+        if ($unidad !== '') {
+            [$ux1, $ux2] = $zonaCol(1);
+            $sizeU = $t->ajustar($unidad, 8.5, true, $ux2 - $ux1, 6.0);
+            $t->y = $filaY + 1;
+            $t->texto($unidad, $sizeU, true, 'center', $ux1, $ux2);
+        }
+        $altoCols = 12.0;
+    } else {
+        [$cx1, $cx2] = $zonaCol(1);
+        $t->texto($cantNum, 8.5, true, 'center', $cx1, $cx2);
+        if ($unidad !== '') {
+            $sizeU = $t->ajustar($unidad, 6.5, false, $cx2 - $cx1, 5.5);
+            $t->y = $filaY + 10.5;
+            $t->texto($unidad, $sizeU, false, 'center', $cx1, $cx2);
+        }
+        [$px1, $px2] = $zonaCol(2);
+        $t->y = $filaY;
+        $t->texto($precioTxt, $t->ajustar($precioTxt, 8, false, $px2 - $px1, 5.5), false, 'right', $px1, $px2);
+        [$tx1, $tx2] = $zonaCol(3);
+        $t->texto($subtotalTxt, $t->ajustar($subtotalTxt, 8, true, $tx2 - $tx1, 5.5), true, 'right', $tx1, $tx2);
+        $altoCols = $unidad !== '' ? 19.0 : 12.0;
+    }
+
+    // Descripción / producto (con salto de línea dentro de su columna)
+    $t->y = $filaY;
+    $t->parrafo($nombre, $sizeNom, $esTicketCarga, 'left', $interNom, $dx1, $dx2);
+    if ($color !== '') {
+        $t->parrafo('Color: ' . $color, 7, false, 'left', 9.5, $dx1, $dx2);
+    }
+    $t->y = $filaY + max($altoNombre + $altoColor, $altoCols);
 
     if ($n < $totalItems) {
-        $t->y += 1;
-        $t->lineaH($t->y, true, 0.5);
-        $t->y += 7;
+        $t->y += 3;
+        $t->lineaH($t->y, true, 0.4);
+        $t->y += 6;
     }
 }
 
-// ── Totales (op. gravada, IGV, importe total) ────────────────────────────────
-$t->y += 3;
-$t->lineaH($t->y, false, 1.0);
-$t->y += 8;
+$t->y += 5;
+$t->lineaH($t->y, false, 0.8);
+$t->y += 9;
 
+if (!$esTicketCarga) {
+// ── Totales (op. gravada, IGV, total) ────────────────────────────────────────
 if ($esTraslado) {
     ticketFilaMonto($t, 'Subtotal del despacho', $opGravada, $monedaVenta);
     if ((float)($venta['descuento_general'] ?? 0) > 0) ticketFilaMonto($t, 'Descuento general', -(float)$venta['descuento_general'], $monedaVenta);
@@ -863,29 +951,25 @@ if ($esTraslado) {
     ticketFilaMonto($t, 'IGV ' . rtrim(rtrim(number_format(IGV_TASA * 100, 2, '.', ''), '0'), '.') . '%', $igv, $monedaVenta);
 }
 $t->y += 4;
+$t->lineaCentrada($t->y, 150.0, 0.8);
+$t->y += 8;
 
-$totalTxt  = $simboloMonedaVenta . ' ' . number_format($montoTotal, 2);
-$altoTotal = 28.0;
-$totalY    = $t->y;
-$etiquetaTotal = 'IMPORTE TOTAL';
-$sizeTotal = $t->ajustar($totalTxt, 16, true, $anchoU - 16 - 8 - $t->medir($etiquetaTotal, 9, true), 9);
-
-$t->rectRelleno($xL, $totalY, $anchoU, $altoTotal);
-$t->y = $totalY + 10.5;
-$t->texto($etiquetaTotal, 9, true, 'left', $xL + 8, null, true);
-$t->y = $totalY + (($altoTotal - $sizeTotal * 0.72) / 2);
-$t->texto($totalTxt, $sizeTotal, true, 'right', null, $xR - 8, true);
-
-$t->y = $totalY + $altoTotal + 9;
-$t->parrafo(ticketMontoEnLetras($montoTotal), 7.5, true, 'left', 10);
+// Total: texto grande centrado, sin cajas
+$totalTxt  = 'TOTAL: ' . $simboloMonedaVenta . ' ' . number_format($montoTotal, 2);
+$sizeTotal = $t->ajustar($totalTxt, 15, true, $anchoU, 9);
+$t->texto($totalTxt, $sizeTotal, true, 'center');
+$t->y += $sizeTotal + 7;
+$t->parrafo(ticketMontoEnLetras($montoTotal), 7.5, true, 'center', 10);
 if ($monedaCobro !== 'PEN') {
     $t->y += 3;
     $tasaImpresion = (float)($tipoCambioVenta['tasa_aplicada'] ?? $tipoCambioVenta['venta'] ?? 0);
     if ($tasaImpresion > 0) {
         $origenImpresion = strtoupper((string)($tipoCambioVenta['fuente'] ?? 'oficial'));
         $montoCobroImpresion = (float)($datosMonedaVenta['monto_total_cobro'] ?? $datosMonedaVenta['monto_total_moneda'] ?? ($montoTotalPen / $tasaImpresion));
-        $t->parrafo('Cobro: ' . ticketPrefijoMoneda($monedaCobro) . ' ' . number_format($montoCobroImpresion, 2) . ' · cambio ' . number_format($tasaImpresion, 4) . ' S/ por ' . $monedaCobro . ' (' . $origenImpresion . ')', 7, false, 'left', 9);
+        $t->parrafo('Cobro: ' . ticketPrefijoMoneda($monedaCobro) . ' ' . number_format($montoCobroImpresion, 2) . ' · cambio ' . number_format($tasaImpresion, 4) . ' S/ por ' . $monedaCobro . ' (' . $origenImpresion . ')', 7, false, 'center', 9);
     }
+}
+
 }
 
 // ── Mecanismo de seguridad SUNAT (solo si ya es comprobante electrónico) ─────
