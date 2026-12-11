@@ -293,13 +293,13 @@ function obtenerProducto($id)
 function listarFichasWeb(): void
 {
     $productos = executeQuery(conectar_oll_BD(), "
-        SELECT id, codigo, descripcion, img_ruta, js_caracteristicas, js_imagenes, js_colores
+        SELECT id, codigo, descripcion, img_ruta, js_caracteristicas
         FROM producto
         WHERE activo IS TRUE
         ORDER BY codigo
     ");
     foreach ($productos as &$producto) {
-        $producto['js_caracteristicas'] = decodificarFichaWeb($producto['js_caracteristicas'] ?? null, $producto['js_imagenes'] ?? null, $producto['js_colores'] ?? null);
+        $producto['js_caracteristicas'] = decodificarFichaWeb($producto['js_caracteristicas'] ?? null);
     }
     unset($producto);
     responder(true, 'OK', ['productos' => $productos]);
@@ -309,12 +309,12 @@ function obtenerFichaWeb(int $id): void
 {
     if ($id <= 0) responder(false, 'Producto inválido.');
     $resultado = executeQuery(conectar_oll_BD(), "
-        SELECT id, codigo, descripcion, img_ruta, js_caracteristicas, js_imagenes, js_colores
+        SELECT id, codigo, descripcion, img_ruta, js_caracteristicas
         FROM producto WHERE id = :id AND activo IS TRUE
     ", ['id' => $id]);
     if (!$resultado) responder(false, 'No se encontró el producto.');
     $producto = $resultado[0];
-    $producto['js_caracteristicas'] = decodificarFichaWeb($producto['js_caracteristicas'] ?? null, $producto['js_imagenes'] ?? null, $producto['js_colores'] ?? null);
+    $producto['js_caracteristicas'] = decodificarFichaWeb($producto['js_caracteristicas'] ?? null);
     $colores = executeQuery(conectar_oll_BD(), "
         SELECT id, nombre, rgb FROM color WHERE deleted_at IS NULL ORDER BY nombre
     ");
@@ -322,32 +322,39 @@ function obtenerFichaWeb(int $id): void
 }
 
 /** Convierte tanto el formato anterior (arreglo de características) como el nuevo objeto de ficha. */
-function decodificarFichaWeb($valor, $imagenesGuardadas = null, $coloresGuardados = null): array
+function decodificarFichaWeb($valor): array
 {
     if (is_string($valor)) $valor = json_decode($valor, true);
     if (!is_array($valor)) $valor = [];
-    $imagenes = is_string($imagenesGuardadas) ? json_decode($imagenesGuardadas, true) : $imagenesGuardadas;
-    $colores = is_string($coloresGuardados) ? json_decode($coloresGuardados, true) : $coloresGuardados;
-    $caracteristicas = $valor;
     if (isset($valor['caracteristicas']) && is_array($valor['caracteristicas'])) {
-        // Compatibilidad con las fichas que se guardaron antes de separar los campos.
         $caracteristicas = $valor['caracteristicas'];
-        if (!$imagenes && is_array($valor['imagenes'] ?? null)) $imagenes = $valor['imagenes'];
-        if (!$colores && is_array($valor['colores'] ?? null)) $colores = $valor['colores'];
+        if (!array_is_list($caracteristicas)) {
+            $caracteristicas = array_map(
+                static fn($nombre, $dato) => ['nombre' => (string)$nombre, 'valor' => is_scalar($dato) ? (string)$dato : ''],
+                array_keys($caracteristicas),
+                array_values($caracteristicas)
+            );
+        }
+        return [
+            'imagenes' => is_array($valor['imagenes'] ?? null) ? $valor['imagenes'] : [],
+            'colores' => is_array($valor['colores'] ?? null) ? $valor['colores'] : [],
+            'caracteristicas' => $caracteristicas,
+        ];
     }
-    if (array_is_list($caracteristicas)) {
+    if (array_is_list($valor)) {
         $mapa = [];
-        foreach ($caracteristicas as $item) {
+        foreach ($valor as $item) {
             if (is_array($item) && trim((string)($item['nombre'] ?? '')) !== '') {
                 $mapa[trim((string)$item['nombre'])] = (string)($item['valor'] ?? '');
             }
         }
-        $caracteristicas = $mapa;
+        return ['imagenes' => [], 'colores' => [], 'caracteristicas' => $mapa];
     }
+    // Formato anterior: {"Forma":"Ovalado"}.
+    $mapa = [];
+    foreach ($valor as $clave => $dato) if (is_scalar($dato)) $mapa[] = ['nombre' => (string)$clave, 'valor' => (string)$dato];
     return [
-        'imagenes' => is_array($imagenes) ? $imagenes : [],
-        'colores' => is_array($colores) ? $colores : [],
-        'caracteristicas' => is_array($caracteristicas) ? $caracteristicas : [],
+        'imagenes' => [], 'colores' => [], 'caracteristicas' => $mapa,
     ];
 }
 
@@ -373,10 +380,10 @@ function guardarFichaWeb(): void
 
     $conectar = conectar_oll_BD();
     $actual = executeQuery($conectar, "
-        SELECT img_ruta, js_caracteristicas, js_imagenes, js_colores FROM producto WHERE id = :id AND activo IS TRUE
+        SELECT img_ruta, js_caracteristicas FROM producto WHERE id = :id AND activo IS TRUE
     ", ['id' => $id]);
     if (!$actual) responder(false, 'No se encontró el producto activo.');
-    $fichaAnterior = decodificarFichaWeb($actual[0]['js_caracteristicas'] ?? null, $actual[0]['js_imagenes'] ?? null, $actual[0]['js_colores'] ?? null);
+    $fichaAnterior = decodificarFichaWeb($actual[0]['js_caracteristicas'] ?? null);
     $imagenesAnteriores = $fichaAnterior['imagenes'];
     $principalActual = trim((string)($actual[0]['img_ruta'] ?? ''));
     $imagenesPermitidas = [];
@@ -436,24 +443,19 @@ function guardarFichaWeb(): void
         $colores = array_map(static fn($c) => ['color_id' => (int)$c['id'], 'nombre' => $c['nombre'], 'rgb' => $c['rgb']], $colores);
     }
 
-    $jsonCaracteristicas = [];
-    foreach ($caracteristicas as $caracteristica) $jsonCaracteristicas[$caracteristica['nombre']] = $caracteristica['valor'];
-    $jsonFicha = json_encode($jsonCaracteristicas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $jsonImagenes = json_encode($imagenes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $jsonColores = json_encode($colores, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $ficha = ['version' => 1, 'imagenes' => $imagenes, 'colores' => $colores, 'caracteristicas' => $caracteristicas];
+    $jsonFicha = json_encode($ficha, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     executeQuery($conectar, "
         UPDATE producto SET img_ruta = :principal,
-            js_caracteristicas = CAST(:caracteristicas AS jsonb),
-            js_imagenes = CAST(:imagenes AS jsonb),
-            js_colores = CAST(:colores AS jsonb),
+            js_caracteristicas = CAST(:ficha AS jsonb),
             updated_at = NOW()
         WHERE id = :id
-    ", ['principal' => $principalUrl !== '' ? $principalUrl : null, 'caracteristicas' => $jsonFicha, 'imagenes' => $jsonImagenes, 'colores' => $jsonColores, 'id' => $id]);
+    ", ['principal' => $principalUrl !== '' ? $principalUrl : null, 'ficha' => $jsonFicha, 'id' => $id]);
 
     foreach ($imagenesPermitidas as $imagen) {
         if (!in_array($imagen['url'], array_column($imagenes, 'url'), true)) borrarImagenProductoArchivo($imagen['url']);
     }
-    responder(true, 'Ficha del producto guardada.', ['ficha' => ['imagenes' => $imagenes, 'colores' => $colores, 'caracteristicas' => $jsonCaracteristicas], 'img_ruta' => $principalUrl]);
+    responder(true, 'Ficha del producto guardada.', ['ficha' => $ficha, 'img_ruta' => $principalUrl]);
 }
 
 /**
@@ -713,7 +715,7 @@ function guardarProducto()
     } else {
         // Se necesita la imagen actual para poder borrar el archivo físico
         // viejo si se reemplaza o se elimina.
-        $actual = executeQuery($conectar, "SELECT img_ruta, js_imagenes FROM producto WHERE id = :id", ['id' => $id]);
+        $actual = executeQuery($conectar, "SELECT img_ruta, js_caracteristicas FROM producto WHERE id = :id", ['id' => $id]);
         if (empty($actual)) {
             if ($rutaNuevaImagen !== null) borrarImagenProductoArchivo($rutaNuevaImagen);
             responder(false, 'Producto no encontrado.');
@@ -733,16 +735,16 @@ function guardarProducto()
 
         // Mantiene la imagen principal del formulario básico sincronizada con
         // la galería administrada desde Fichas para la web.
-        $galeriaRaw = $actual[0]['js_imagenes'] ?? null;
-        $galeria = is_string($galeriaRaw) ? json_decode($galeriaRaw, true) : $galeriaRaw;
-        if (!is_array($galeria)) $galeria = [];
+        $fichaWeb = decodificarFichaWeb($actual[0]['js_caracteristicas'] ?? null);
+        $galeria = $fichaWeb['imagenes'];
         if ($rutaNuevaImagen !== null || $eliminarImagen) {
             $galeria = array_values(array_filter($galeria, static function ($imagen) use ($imagenActual) {
                 return is_array($imagen) && !empty($imagen['url']) && $imagen['url'] !== $imagenActual;
             }));
             if ($rutaNuevaImagen !== null) array_unshift($galeria, ['url' => $imagenFinal]);
         }
-        $galeriaJson = json_encode($galeria, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $fichaWeb['imagenes'] = $galeria;
+        $fichaWebJson = json_encode(['version' => 1, 'imagenes' => $fichaWeb['imagenes'], 'colores' => $fichaWeb['colores'], 'caracteristicas' => $fichaWeb['caracteristicas']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         executeQuery($conectar, "
             UPDATE producto SET
@@ -753,7 +755,7 @@ function guardarProducto()
                 unidad_equivale_id = :ueq,
                 peso_unitario_g = :peso,
                 img_ruta = :img,
-                js_imagenes = CAST(:imagenes AS jsonb),
+                js_caracteristicas = CAST(:ficha_web AS jsonb),
                 updated_at = NOW()
             WHERE id = :id
         ", [
@@ -764,7 +766,7 @@ function guardarProducto()
             'ueq'  => $unidad_equivale_id,
             'peso' => $peso_unitario_g,
             'img'  => $imagenFinal,
-            'imagenes' => $galeriaJson,
+            'ficha_web' => $fichaWebJson,
             'id'   => $id,
         ]);
         responder(true, 'Producto actualizado correctamente.', ['id' => $id, 'modo' => 'editar']);
