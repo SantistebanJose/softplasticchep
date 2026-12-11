@@ -45,7 +45,7 @@ function pc_group_summary_class($isOpen)
 $operacionesPages    = ['produccion', 'ensamblaje', 'empaquetado'];
 $ventasPages         = ['punto_venta', 'listado_ventas', 'transportes'];
 $personalPages       = ['operarios', 'cargo', 'asistencia'];
-$mantenimientoPages  = ['productos', 'moldes', 'materiales', 'categoria_material', 'unidad_medida', 'colores', 'area', 'maquinas', 'bancos', 'catalogos_personal', 'catalogo_pagos'];
+$mantenimientoPages  = ['productos', 'fichas_productos', 'moldes', 'materiales', 'categoria_material', 'unidad_medida', 'colores', 'area', 'maquinas', 'bancos', 'catalogos_personal', 'catalogo_pagos'];
 $administracionPages = ['usuarios', 'roles', 'sucursal', 'almacenes', 'proveedores', 'compras', 'configuracion', 'ayuda_videos', 'helpdesk'];
 $reportesPages       = ['stock', 'produccion_operario', 'kardex', 'reporte_pase_ensamblaje', 'reporte_ventas_productos', 'reporte_empaquetado', 'reporte_servicios_externos'];
 
@@ -142,6 +142,11 @@ $reportesOpen       = in_array($activePage, $reportesPages);
             <a href="productos.php" class="<?= pc_sub_class('productos', $activePage) ?>">
                 <span class="dot"></span> Productos
             </a>
+            <?php if (usuarioTieneRol($usuarioMenu, 'administrador')): ?>
+            <a href="fichas_productos.php" class="<?= pc_sub_class('fichas_productos', $activePage) ?>">
+                <span class="dot"></span> Fichas para la web
+            </a>
+            <?php endif; ?>
             <a href="moldes.php" class="<?= pc_sub_class('moldes', $activePage) ?>">
                 <span class="dot"></span> Moldes
             </a>

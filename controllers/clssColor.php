@@ -33,6 +33,7 @@ function controladorColor(string $accion): void
     $accionesLectura = [
         'LISTARCOLORES',
         'OBTENERCOLOR',
+        'LISTARTINTES',
     ];
 
     $accionesAdministracion = [
@@ -67,6 +68,10 @@ function controladorColor(string $accion): void
 
         case 'OBTENERCOLOR':
             obtenerColor((int) ($_POST['id'] ?? 0));
+            break;
+
+        case 'LISTARTINTES':
+            listarTintesColor();
             break;
 
         case 'GUARDARCOLOR':
@@ -132,6 +137,18 @@ function obtenerColor($id)
     responder(true, 'OK', ['color' => $result[0]]);
 }
 
+function listarTintesColor(): void
+{
+    $tintes = executeQuery(conectar_oll_BD(), "
+        SELECT id, nombre, rgb
+        FROM material
+        WHERE deleted_at IS NULL
+          AND (COALESCE(color, FALSE) IS TRUE OR nombre ILIKE 'TINTE%')
+        ORDER BY nombre
+    ");
+    responder(true, 'OK', ['tintes' => $tintes]);
+}
+
 
 
 /**
@@ -171,6 +188,44 @@ function guardarColor()
     $nombre      = trim($_POST['nombre'] ?? '');
     $descripcion = trim($_POST['descripcion'] ?? '');
     $rgb         = trim($_POST['rgb'] ?? '');
+    $formulaEntrada = json_decode((string)($_POST['js_formula_tinte'] ?? '[]'), true);
+    if (!is_array($formulaEntrada)) responder(false, 'La fórmula de tintes no tiene un formato válido.');
+
+    $formula = [];
+    $idsFormula = [];
+    foreach ($formulaEntrada as $item) {
+        if (!is_array($item)) responder(false, 'Cada ingrediente de la fórmula debe incluir un tinte y una cantidad.');
+        $materialId = (int)($item['material_id'] ?? 0);
+        $cantidad = $item['cantidad'] ?? null;
+        if ($materialId <= 0 || !is_numeric($cantidad) || !is_finite((float)$cantidad) || (float)$cantidad <= 0) {
+            responder(false, 'Selecciona un tinte y coloca una cantidad en gramos mayor que cero.');
+        }
+        if (isset($idsFormula[$materialId])) responder(false, 'No repitas el mismo tinte; suma sus cantidades en una sola fila.');
+        $idsFormula[$materialId] = true;
+        $formula[] = ['material_id' => $materialId, 'cantidad' => round((float)$cantidad, 4)];
+    }
+
+    if ($formula) {
+        $ids = array_keys($idsFormula);
+        $placeholders = [];
+        $paramsTintes = [];
+        foreach ($ids as $i => $materialId) {
+            $key = 'tinte_' . $i;
+            $placeholders[] = ':' . $key;
+            $paramsTintes[$key] = $materialId;
+        }
+        $tintesValidos = executeQuery($conectar, "
+            SELECT id, nombre FROM material
+            WHERE (COALESCE(color, FALSE) IS TRUE OR nombre ILIKE 'TINTE%')
+              AND id IN (" . implode(',', $placeholders) . ")
+        ", $paramsTintes);
+        if (count($tintesValidos) !== count($formula)) responder(false, 'Uno de los tintes ya no está activo o no es un material marcado como tinte.');
+        $nombres = [];
+        foreach ($tintesValidos as $tinte) $nombres[(int)$tinte['id']] = $tinte['nombre'];
+        foreach ($formula as &$item) $item['tinte'] = $nombres[$item['material_id']];
+        unset($item);
+    }
+    $formulaJson = json_encode($formula, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
     // ── Validaciones ──────────────────────────────────────────────────────────
     if (empty($nombre)) responder(false, 'El nombre es obligatorio.');
@@ -194,12 +249,14 @@ function guardarColor()
         'nombre'      => 'Nombre',
         'descripcion' => 'Descripción',
         'rgb'         => 'RGB/HEX',
+        'js_formula_tinte' => 'Fórmula de tintes',
     ];
 
     $datosNuevos = [
         'nombre'      => $nombre,
         'descripcion' => $descripcion !== '' ? $descripcion : null,
         'rgb'         => $rgb !== '' ? $rgb : null,
+        'js_formula_tinte' => $formulaJson,
     ];
 
     if ($id === 0) {
@@ -211,13 +268,14 @@ function guardarColor()
         $js_historial_nuevo  = json_encode([$movimiento], JSON_UNESCAPED_UNICODE);
 
         $result = executeQuery($conectar, "
-            INSERT INTO color (nombre, descripcion, rgb, created_at, js_session, js_historial)
-            VALUES (:nombre, :descripcion, :rgb, NOW(), :js_session, :js_historial)
+            INSERT INTO color (nombre, descripcion, rgb, js_formula_tinte, created_at, js_session, js_historial)
+            VALUES (:nombre, :descripcion, :rgb, CAST(:js_formula_tinte AS jsonb), NOW(), :js_session, :js_historial)
             RETURNING id
         ", [
             'nombre'       => $datosNuevos['nombre'],
             'descripcion'  => $datosNuevos['descripcion'],
             'rgb'          => $datosNuevos['rgb'],
+            'js_formula_tinte' => $datosNuevos['js_formula_tinte'],
             'js_session'   => $js_session,
             'js_historial' => $js_historial_nuevo,
         ]);
@@ -240,6 +298,7 @@ function guardarColor()
                 nombre       = :nombre,
                 descripcion  = :descripcion,
                 rgb          = :rgb,
+                js_formula_tinte = CAST(:js_formula_tinte AS jsonb),
                 update_at    = NOW(),
                 js_session   = :js_session,
                 js_historial = COALESCE(js_historial, '[]'::jsonb) || :js_historial::jsonb
@@ -248,6 +307,7 @@ function guardarColor()
             'nombre'       => $datosNuevos['nombre'],
             'descripcion'  => $datosNuevos['descripcion'],
             'rgb'          => $datosNuevos['rgb'],
+            'js_formula_tinte' => $datosNuevos['js_formula_tinte'],
             'id'           => $id,
             'js_session'   => $js_session,
             'js_historial' => $js_historial_nuevo,
