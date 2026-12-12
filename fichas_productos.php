@@ -28,6 +28,10 @@ include 'header.php';
 .fw-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:11px}.fw-image-card{position:relative;border:2px solid #e4e9f0;border-radius:12px;padding:7px;background:#fff;cursor:pointer}.fw-image-card.primary{border-color:#1769e0;box-shadow:0 0 0 3px #e8f1ff}.fw-image-card img{display:block;width:100%;height:115px;object-fit:cover;border-radius:8px;background:#f2f4f7}.fw-image-card label{display:flex;align-items:center;gap:6px;margin:7px 2px 1px;font-size:.76rem;color:#475467;cursor:pointer}.fw-image-card .fw-remove-image{position:absolute;top:12px;right:12px;width:29px;height:29px;border:0;border-radius:50%;background:#fff;color:#b42318;box-shadow:0 2px 8px #0002}.fw-drop{border:1px dashed #9db7d7;border-radius:12px;background:#f8fbff;min-height:96px;display:grid;place-items:center;text-align:center;padding:15px;color:#52657e;cursor:pointer}.fw-drop:hover{background:#eff6ff;border-color:#1769e0}.fw-drop i{font-size:1.35rem;color:#1769e0;margin-bottom:4px}
 .fw-colors{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}.fw-color{display:flex;align-items:center;gap:9px;min-height:48px;border:1px solid #e5eaf1;border-radius:11px;padding:8px 10px;cursor:pointer}.fw-color:has(input:checked){background:#eff6ff;border-color:#82afff}.fw-color input{accent-color:#1769e0}.fw-swatch{width:25px;height:25px;border:1px solid #d0d5dd;border-radius:50%;flex:0 0 25px}.fw-color span:last-child{font-size:.84rem;font-weight:650;overflow-wrap:anywhere}
 .fw-char-list{display:grid;gap:8px}.fw-char-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px;gap:8px}.fw-char-row .form-control{min-width:0}.fw-empty-note{padding:14px;border-radius:10px;background:#f8fafc;color:#7b8794;font-size:.88rem;text-align:center}
+.fw-featured-card{display:flex;align-items:center;justify-content:space-between;gap:12px;background:linear-gradient(110deg,#fff9e8,#fff);border:1px solid #f5df9e;border-radius:13px;padding:14px 16px}
+.fw-featured-copy strong{display:block;color:#563b00}.fw-featured-copy small{display:block;color:#7b6a47;margin-top:3px}
+.fw-featured-card .form-check-input{width:2.7rem;height:1.45rem;cursor:pointer}
+.fw-featured-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:99px;background:#fff3c4;color:#795600;font-size:.7rem;font-weight:750}
 .fw-actions{position:sticky;bottom:0;z-index:2;padding:13px 18px;background:rgba(255,255,255,.96);border-top:1px solid #e8edf4;display:flex;justify-content:flex-end;gap:9px;backdrop-filter:blur(8px)}
 #fwFooter[hidden]{display:none!important}
 @media(max-width:900px){.fw-layout{grid-template-columns:1fr}.fw-product-list{display:flex;max-height:none;overflow-x:auto}.fw-product-item{min-width:240px;max-width:280px}.fw-product-list-wrap .fw-panel-body{padding:8px}}
@@ -76,8 +80,8 @@ async function fwLlamar(accion, params = {}) {
 function fwEsc(texto) { const el=document.createElement('span'); el.textContent=String(texto??''); return el.innerHTML; }
 function fwNormFicha(valor) {
   if (typeof valor === 'string') { try { valor=JSON.parse(valor); } catch (_) { valor=[]; } }
-  if (Array.isArray(valor)) return {imagenes:[],colores:[],caracteristicas:valor};
-  return {imagenes:Array.isArray(valor?.imagenes)?valor.imagenes:[],colores:Array.isArray(valor?.colores)?valor.colores:[],caracteristicas:Array.isArray(valor?.caracteristicas)?valor.caracteristicas:[]};
+  if (Array.isArray(valor)) return {imagenes:[],colores:[],caracteristicas:valor,destacado:false};
+  return {imagenes:Array.isArray(valor?.imagenes)?valor.imagenes:[],colores:Array.isArray(valor?.colores)?valor.colores:[],caracteristicas:Array.isArray(valor?.caracteristicas)?valor.caracteristicas:[],destacado:!!valor?.destacado};
 }
 function fwFoto(url, cls='') { return url ? `<img class="${cls}" src="${fwEsc(url)}" alt="">` : `<span class="fw-product-placeholder ${cls}"><i class="fa-regular fa-image"></i></span>`; }
 
@@ -93,7 +97,7 @@ function fwFiltrarProductos() {
   const items=fwProductos.filter(p=>`${p.codigo} ${p.descripcion}`.toLocaleLowerCase().includes(q));
   document.getElementById('fwProductos').innerHTML=items.length ? items.map(p=>`
     <button type="button" class="fw-product-item ${fwProductoActual?.id==p.id?'active':''}" onclick="fwAbrirProducto(${Number(p.id)})">
-      ${fwFoto(p.img_ruta)}<span class="fw-product-copy"><strong>${fwEsc(p.codigo)}</strong><small>${fwEsc(p.descripcion)}</small></span>
+      ${fwFoto(p.img_ruta)}<span class="fw-product-copy"><strong>${fwEsc(p.codigo)} ${p.js_caracteristicas?.destacado?'<span class="fw-featured-badge"><i class="fa-solid fa-star"></i> Destacado</span>':''}</strong><small>${fwEsc(p.descripcion)}</small></span>
     </button>`).join('') : '<div class="fw-empty">No hay productos que coincidan.</div>';
 }
 document.getElementById('fwBuscar').addEventListener('input',fwFiltrarProductos);
@@ -117,6 +121,10 @@ function fwRenderEditor(colorIds=[]) {
   const p=fwProductoActual;
   document.getElementById('fwEditor').innerHTML=`
     <div class="fw-selected-head">${fwFoto(p.img_ruta)}<div><h2>${fwEsc(p.codigo)} · ${fwEsc(p.descripcion)}</h2><p>Estas imágenes, colores y datos describirán el producto en el catálogo.</p></div></div>
+    <section class="fw-section fw-featured-card">
+      <div class="fw-featured-copy"><strong><i class="fa-solid fa-star me-1"></i>Producto destacado</strong><small>Señala si quieres darle más visibilidad en el catálogo.</small></div>
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" id="fwDestacado" ${p.js_caracteristicas?.destacado?'checked':''} aria-label="Producto destacado"></div>
+    </section>
     <section class="fw-section">
       <div class="fw-section-title"><div><h3><i class="fa-regular fa-images me-2"></i>Fotos del producto</h3><p>Elige una imagen principal y agrega fotos adicionales. Máximo 12 imágenes, 5 MB cada una.</p></div>
         <label class="btn btn-outline-primary mb-0" for="fwArchivos"><i class="fa-solid fa-camera me-2"></i>Agregar fotos</label></div>
@@ -126,7 +134,7 @@ function fwRenderEditor(colorIds=[]) {
     <section class="fw-section"><div class="fw-section-title"><div><h3><i class="fa-solid fa-palette me-2"></i>Colores disponibles</h3><p>Selecciona los colores en los que se ofrece este producto.</p></div></div>
       <div class="fw-colors">${fwColores.length?fwColores.map(c=>`<label class="fw-color"><input class="fw-color-check" type="checkbox" value="${Number(c.id)}" ${colorIds.includes(Number(c.id))?'checked':''}><span class="fw-swatch" style="background:${/^#[0-9a-f]{6}$/i.test(c.rgb||'')?c.rgb:'#f1f2f4'}"></span><span>${fwEsc(c.nombre)}</span></label>`).join(''):'<div class="fw-empty-note">No hay colores activos en el catálogo.</div>'}</div>
     </section>
-    <section class="fw-section"><div class="fw-section-title"><div><h3><i class="fa-solid fa-list-check me-2"></i>Características</h3><p>Por ejemplo: alto · 23 cm, diámetro · 17 cm, capacidad · 5 litros.</p></div><button type="button" class="btn btn-outline-primary" onclick="fwAgregarCaracteristica()"><i class="fa-solid fa-plus me-1"></i>Agregar característica</button></div>
+    <section class="fw-section"><div class="fw-section-title"><div><h3><i class="fa-solid fa-list-check me-2"></i>Características</h3><p>Por ejemplo: alto · 23 cm, diámetro · 17 cm, capacidad · 5 litros. “Colores” se guarda como “Gama de colores”.</p></div><button type="button" class="btn btn-outline-primary" onclick="fwAgregarCaracteristica()"><i class="fa-solid fa-plus me-1"></i>Agregar característica</button></div>
       <div id="fwCaracteristicas" class="fw-char-list"></div><div id="fwSinCaracteristicas" class="fw-empty-note" hidden>Aún no se agregaron características.</div>
     </section>`;
   document.getElementById('fwFooter').hidden=false;
@@ -182,7 +190,7 @@ document.getElementById('fwGuardar').addEventListener('click',async()=>{
   const rows=fwCaracteristicas.map(x=>({nombre:x.nombre.trim(),valor:x.valor.trim()})).filter(x=>x.nombre||x.valor);
   if(rows.some(x=>!x.nombre||!x.valor)){Swal.fire('Características incompletas','Completa el nombre y el valor de cada fila.','warning');return;}
   const form=new FormData();form.append('id',fwProductoActual.id);
-  form.append('ficha',JSON.stringify({caracteristicas:rows,color_ids:[...document.querySelectorAll('.fw-color-check:checked')].map(x=>Number(x.value))}));
+  form.append('ficha',JSON.stringify({destacado:document.getElementById('fwDestacado').checked,caracteristicas:rows,color_ids:[...document.querySelectorAll('.fw-color-check:checked')].map(x=>Number(x.value))}));
   form.append('imagenes_mantener',JSON.stringify(fwImagenes.map(x=>x.url)));
   const selected=document.querySelector('input[name="fwPrincipal"]:checked')?.value||fwPrincipalToken;form.append('imagen_principal',selected);
   fwArchivos.forEach(f=>form.append('imagenes[]',f,f.name));

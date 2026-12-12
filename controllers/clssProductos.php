@@ -330,7 +330,7 @@ function decodificarFichaWeb($valor): array
         $caracteristicas = $valor['caracteristicas'];
         if (!array_is_list($caracteristicas)) {
             $caracteristicas = array_map(
-                static fn($nombre, $dato) => ['nombre' => (string)$nombre, 'valor' => is_scalar($dato) ? (string)$dato : ''],
+                static fn($nombre, $dato) => ['nombre' => (string)$nombre, 'valor' => is_scalar($dato) ? (string)$dato : json_encode($dato, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
                 array_keys($caracteristicas),
                 array_values($caracteristicas)
             );
@@ -339,6 +339,7 @@ function decodificarFichaWeb($valor): array
             'imagenes' => is_array($valor['imagenes'] ?? null) ? $valor['imagenes'] : [],
             'colores' => is_array($valor['colores'] ?? null) ? $valor['colores'] : [],
             'caracteristicas' => $caracteristicas,
+            'destacado' => filter_var($valor['destacado'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ];
     }
     if (array_is_list($valor)) {
@@ -348,14 +349,49 @@ function decodificarFichaWeb($valor): array
                 $mapa[trim((string)$item['nombre'])] = (string)($item['valor'] ?? '');
             }
         }
-        return ['imagenes' => [], 'colores' => [], 'caracteristicas' => $mapa];
+        return ['imagenes' => [], 'colores' => [], 'caracteristicas' => $mapa, 'destacado' => false];
     }
-    // Formato anterior: {"Forma":"Ovalado"}.
+    // Formato del catálogo: atributos como claves directas y metadatos especiales en el mismo JSONB.
+    $imagenes = $valor['imagenes'] ?? $valor['images'] ?? $valor['fotos'] ?? [];
+    $colores = $valor['colores'] ?? $valor['COLORES'] ?? $valor['colores_disponibles'] ?? [];
     $mapa = [];
-    foreach ($valor as $clave => $dato) if (is_scalar($dato)) $mapa[] = ['nombre' => (string)$clave, 'valor' => (string)$dato];
+    $reservadas = ['version','imagenes','images','fotos','colores','colores_disponibles','caracteristicas','destacado'];
+    foreach ($valor as $clave => $dato) {
+        if (in_array(strtolower((string)$clave), $reservadas, true)) continue;
+        if (is_scalar($dato)) $mapa[] = ['nombre' => (string)$clave, 'valor' => (string)$dato];
+        elseif (is_array($dato)) $mapa[] = ['nombre' => (string)$clave, 'valor' => json_encode($dato, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
+    }
     return [
-        'imagenes' => [], 'colores' => [], 'caracteristicas' => $mapa,
+        'imagenes' => is_array($imagenes) ? $imagenes : [],
+        'colores' => is_array($colores) ? $colores : [],
+        'caracteristicas' => $mapa,
+        'destacado' => filter_var($valor['destacado'] ?? false, FILTER_VALIDATE_BOOLEAN),
     ];
+}
+
+function codificarFichaWeb(array $imagenes, array $colores, array $caracteristicas, bool $destacado = false): string
+{
+    $ficha = ['imagenes' => array_values($imagenes), 'colores' => array_values($colores), 'destacado' => $destacado];
+    foreach ($caracteristicas as $item) {
+        $nombre = trim((string)($item['nombre'] ?? ''));
+        $valor = trim((string)($item['valor'] ?? ''));
+        if ($nombre === '' || $valor === '') continue;
+        $reservado = mb_strtolower($nombre);
+        $aliasReservados = [
+            'colores' => 'Gama de colores',
+            'colores disponibles' => 'Gama de colores',
+            'colores_disponibles' => 'Gama de colores',
+            'imagenes' => 'Galería de imágenes',
+            'images' => 'Galería de imágenes',
+            'fotos' => 'Galería de imágenes',
+            'destacado' => 'Visibilidad en catálogo',
+            'version' => 'Versión del producto',
+            'caracteristicas' => 'Detalles adicionales',
+        ];
+        if (isset($aliasReservados[$reservado])) $nombre = $aliasReservados[$reservado];
+        $ficha[$nombre] = $valor;
+    }
+    return json_encode($ficha, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 
 function guardarFichaWeb(): void
@@ -365,6 +401,7 @@ function guardarFichaWeb(): void
     $datos = json_decode((string)($_POST['ficha'] ?? ''), true);
     if (!is_array($datos) || json_last_error() !== JSON_ERROR_NONE) responder(false, 'Los datos de la ficha no tienen un formato válido.');
     if (!is_array($datos['caracteristicas'] ?? [] ) || !is_array($datos['color_ids'] ?? [])) responder(false, 'Las características o los colores tienen un formato inválido.');
+    $destacado = filter_var($datos['destacado'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
     $caracteristicas = [];
     foreach (($datos['caracteristicas'] ?? []) as $item) {
@@ -443,8 +480,8 @@ function guardarFichaWeb(): void
         $colores = array_map(static fn($c) => ['color_id' => (int)$c['id'], 'nombre' => $c['nombre'], 'rgb' => $c['rgb']], $colores);
     }
 
-    $ficha = ['version' => 1, 'imagenes' => $imagenes, 'colores' => $colores, 'caracteristicas' => $caracteristicas];
-    $jsonFicha = json_encode($ficha, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $jsonFicha = codificarFichaWeb($imagenes, $colores, $caracteristicas, $destacado);
+    $ficha = ['imagenes' => $imagenes, 'colores' => $colores, 'caracteristicas' => $caracteristicas, 'destacado' => $destacado];
     executeQuery($conectar, "
         UPDATE producto SET img_ruta = :principal,
             js_caracteristicas = CAST(:ficha AS jsonb),
@@ -744,7 +781,7 @@ function guardarProducto()
             if ($rutaNuevaImagen !== null) array_unshift($galeria, ['url' => $imagenFinal]);
         }
         $fichaWeb['imagenes'] = $galeria;
-        $fichaWebJson = json_encode(['version' => 1, 'imagenes' => $fichaWeb['imagenes'], 'colores' => $fichaWeb['colores'], 'caracteristicas' => $fichaWeb['caracteristicas']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $fichaWebJson = codificarFichaWeb($fichaWeb['imagenes'], $fichaWeb['colores'], $fichaWeb['caracteristicas'], $fichaWeb['destacado']);
 
         executeQuery($conectar, "
             UPDATE producto SET
