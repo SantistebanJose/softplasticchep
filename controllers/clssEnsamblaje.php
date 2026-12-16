@@ -4650,6 +4650,14 @@ function finalizarEnsamblaje(int $id)
         ]);
 
         $conectar->commit();
+        notificarEnsamblajeFinalizado(
+            $conectar,
+            $id,
+            (float)$cantidadSalida,
+            $unidadLabel,
+            $esRecepcionExterna,
+            $enviarAutomaticamenteEmpaquetado
+        );
         responder(true, $esRecepcionExterna
             ? 'Retorno externo registrado y enviado automáticamente a Empaquetado.'
             : ($enviarAutomaticamenteEmpaquetado

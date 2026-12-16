@@ -330,3 +330,43 @@ function notificarAvanceEnsamblaje(PDO $db, int $ensamblajeId, array $avance): v
         error_log('No se pudo notificar avance de ensamblaje #' . $ensamblajeId . ': ' . $e->getMessage());
     }
 }
+
+/** Notifica el cierre confirmado de un ensamblaje, separado de sus avances. */
+function notificarEnsamblajeFinalizado(PDO $db, int $ensamblajeId, float $cantidadSalida, string $unidad, bool $retornoExterno = false, bool $enviadoEmpaquetado = false): void
+{
+    try {
+        $consulta = $db->prepare("SELECT e.id, e.fin,
+                    COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto') AS producto,
+                    COALESCE(c.nombre, 'Color no especificado') AS color
+                FROM ensamblaje e
+                JOIN producto p ON p.id = e.producto_id
+                LEFT JOIN color c ON c.id = COALESCE(e.color_id, (
+                    SELECT pd.color_id FROM rel_ensamblaje_producto rep
+                    JOIN produccion pd ON pd.id = rep.molde_produccion_id
+                    WHERE rep.ensamblaje_id = e.id AND rep.deleted_at IS NULL ORDER BY rep.id LIMIT 1
+                ))
+                WHERE e.id = :id AND e.deleted_at IS NULL AND e.fin IS NOT NULL");
+        $consulta->execute(['id' => $ensamblajeId]);
+        $fila = $consulta->fetch(PDO::FETCH_ASSOC);
+        if (!$fila) return;
+
+        $cantidad = rtrim(rtrim(number_format($cantidadSalida, 3, '.', ','), '0'), '.');
+        $tipo = 'ensamblaje';
+        $titulo = $retornoExterno
+            ? 'Retorno de ensamblaje recibido · #' . $ensamblajeId
+            : 'Ensamblaje finalizado · #' . $ensamblajeId;
+        $detalle = $fila['producto'] . ' · ' . $fila['color'] . ' · salida ' . $cantidad . ' ' . trim($unidad);
+        if ($enviadoEmpaquetado) $detalle .= ' · enviado a Empaquetado';
+
+        procesarNotificacionPush($db, [
+            'evento_id' => 'ensamblaje-finalizado-' . $ensamblajeId,
+            'tipo' => $tipo,
+            'fecha' => $fila['fin'],
+            'titulo' => $titulo,
+            'detalle' => $detalle,
+            'enlace' => 'ensamblaje.php#ensamblaje-' . $ensamblajeId,
+        ]);
+    } catch (Throwable $e) {
+        error_log('No se pudo notificar el cierre del ensamblaje #' . $ensamblajeId . ': ' . $e->getMessage());
+    }
+}
