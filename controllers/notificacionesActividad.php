@@ -12,10 +12,11 @@ function obtenerNotificacionesActividad(PDO $db, int $limite = 50, bool $soloNoE
             SELECT 'venta-' || v.id::text AS evento_id, 'venta'::text AS tipo,
                    COALESCE(v.created_at, v.fecha_venta::timestamp) AS fecha,
                    'Venta ' || COALESCE(v.codigo, '#' || v.id::text) AS titulo,
-                   COALESCE(NULLIF(detalle.productos, ''), 'Venta registrada') ||
+                   'Vendedor: ' || COALESCE(u.nombre_completo, 'No registrado') || ' vendió ' || COALESCE(NULLIF(detalle.productos, ''), 'productos') ||
                        ' · Total S/ ' || TO_CHAR(COALESCE(v.monto_total, 0), 'FM999999990.00') AS detalle,
                    'listadoVentas.php'::text AS enlace
             FROM venta v
+            LEFT JOIN usuario u ON u.id = v.vendedor_usuario_id
             LEFT JOIN LATERAL (
                 SELECT STRING_AGG(
                     COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, NULLIF(i.item->>'producto', ''), NULLIF(i.item->>'descripcion', ''), 'Producto') ||
@@ -55,12 +56,19 @@ function obtenerNotificacionesActividad(PDO $db, int $limite = 50, bool $soloNoE
             SELECT 'empaquetado-' || emp.id::text, 'empaquetado'::text,
                    emp.created_at,
                    'Empaquetado #' || emp.id::text,
-                   COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto') ||
-                       ' · ' || TO_CHAR(COALESCE(emp.cantidad_tota, 0), 'FM999999990.999') || ' ' || COALESCE(um.nombre_corto, ''),
+                   COALESCE(NULLIF(ops.nombres, ''), 'Un operario') || ' empaquetó ' ||
+                       TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM TO_CHAR(COALESCE(emp.cantidad_tota, 0), 'FM999999990.999'))) || ' ' || COALESCE(um.nombre_corto, '') ||
+                       ' de ' || COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto'),
                    'empaquetado.php'::text
             FROM empaquetado emp
             LEFT JOIN producto p ON p.id = emp.producto_id
             LEFT JOIN unidad_medida um ON um.id = emp.unidad_medida
+            LEFT JOIN LATERAL (
+                SELECT STRING_AGG(op.item->>'nombre_completo', ', ' ORDER BY op.ordinalidad) AS nombres
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(emp.js_operarios) = 'array' THEN emp.js_operarios ELSE '[]'::jsonb END)
+                     WITH ORDINALITY AS op(item, ordinalidad)
+                WHERE NULLIF(op.item->>'nombre_completo', '') IS NOT NULL
+            ) ops ON TRUE
             WHERE emp.deleted_at IS NULL AND emp.created_at >= NOW() - INTERVAL '7 days'
 
             UNION ALL
@@ -80,5 +88,68 @@ function obtenerNotificacionesActividad(PDO $db, int $limite = 50, bool $soloNoE
         ORDER BY fecha DESC
         LIMIT {$limite}
     ";
-    return executeQuery($db, $sql);
+    $eventos = executeQuery($db, $sql);
+
+    // La campana también usa como respaldo los eventos cuyo Push se confirmó
+    // como entregado, para que el usuario pueda consultarlo aunque la lista
+    // principal haya quedado desactualizada al abrir la pestaña.
+    if (!$soloNoEnviadas) {
+        try {
+            $confirmadas = executeQuery($db, "
+                SELECT n.evento_id, 'empaquetado'::text AS tipo, n.enviada_at AS fecha,
+                       'Empaquetado #' || emp.id::text AS titulo,
+                       COALESCE(NULLIF(ops.nombres, ''), 'Un operario') || ' empaquetó ' ||
+                       TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM TO_CHAR(COALESCE(emp.cantidad_tota, 0), 'FM999999990.999'))) || ' ' || COALESCE(um.nombre_corto, '') ||
+                       ' de ' || COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto') AS detalle,
+                       'empaquetado.php'::text AS enlace
+                FROM public.notificacion_push_enviada n
+                JOIN empaquetado emp ON n.evento_id = 'empaquetado-' || emp.id::text AND emp.deleted_at IS NULL
+                LEFT JOIN producto p ON p.id = emp.producto_id
+                LEFT JOIN unidad_medida um ON um.id = emp.unidad_medida
+                LEFT JOIN LATERAL (
+                    SELECT STRING_AGG(op.item->>'nombre_completo', ', ' ORDER BY op.ordinalidad) AS nombres
+                    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(emp.js_operarios) = 'array' THEN emp.js_operarios ELSE '[]'::jsonb END)
+                         WITH ORDINALITY AS op(item, ordinalidad)
+                    WHERE NULLIF(op.item->>'nombre_completo', '') IS NOT NULL
+                ) ops ON TRUE
+                WHERE n.enviada_at >= NOW() - INTERVAL '7 days'
+
+                UNION ALL
+
+                SELECT n.evento_id, 'venta'::text, n.enviada_at,
+                       'Venta ' || COALESCE(v.codigo, '#' || v.id::text) || ' · salida de productos',
+                       'Vendedor: ' || COALESCE(u.nombre_completo, 'No registrado') || ' vendió ' || COALESCE(NULLIF(detalle.productos, ''), 'productos') ||
+                       ' · Total S/ ' || TO_CHAR(COALESCE(v.monto_total, 0), 'FM999999990.00') AS detalle,
+                       'listadoVentas.php'::text
+                FROM public.notificacion_push_enviada n
+                JOIN venta v ON n.evento_id = 'venta-' || v.id::text AND v.estado = 'completada'
+                LEFT JOIN usuario u ON u.id = v.vendedor_usuario_id
+                LEFT JOIN LATERAL (
+                    SELECT STRING_AGG(
+                        COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, NULLIF(i.item->>'producto', ''), 'Producto') ||
+                        ' × ' || COALESCE(NULLIF(i.item->>'cantidad', ''), '1'), ', ' ORDER BY i.ordinalidad
+                    ) AS productos
+                    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.js_items) = 'array' THEN v.js_items ELSE '[]'::jsonb END)
+                         WITH ORDINALITY AS i(item, ordinalidad)
+                    LEFT JOIN producto p ON p.id = NULLIF(i.item->>'producto_id', '')::integer
+                ) detalle ON TRUE
+                WHERE n.enviada_at >= NOW() - INTERVAL '7 days'
+                ORDER BY fecha DESC
+                LIMIT {$limite}
+            ");
+
+            $porEvento = [];
+            foreach (array_merge($eventos, $confirmadas) as $evento) {
+                $porEvento[(string)$evento['evento_id']] = $evento;
+            }
+            $eventos = array_values($porEvento);
+            usort($eventos, static fn(array $a, array $b): int => strcmp((string)$b['fecha'], (string)$a['fecha']));
+            $eventos = array_slice($eventos, 0, $limite);
+        } catch (Throwable $e) {
+            // Mantén disponible la actividad general aunque la tabla Push aún no exista.
+            error_log('No se pudo consultar el respaldo de notificaciones Push: ' . $e->getMessage());
+        }
+    }
+
+    return $eventos;
 }

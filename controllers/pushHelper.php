@@ -93,10 +93,17 @@ function notificarEmpaquetadoCreado(PDO $db, int $empaquetadoId): void
     try {
         $consulta = $db->prepare("SELECT emp.id, emp.created_at, emp.cantidad_tota,
                     COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto') AS producto,
-                    COALESCE(um.nombre_corto, '') AS unidad
+                    COALESCE(um.nombre_corto, '') AS unidad,
+                    COALESCE(NULLIF(ops.nombres, ''), 'Operario no registrado') AS operarios
                 FROM empaquetado emp
                 LEFT JOIN producto p ON p.id = emp.producto_id
                 LEFT JOIN unidad_medida um ON um.id = emp.unidad_medida
+                LEFT JOIN LATERAL (
+                    SELECT STRING_AGG(op.item->>'nombre_completo', ', ' ORDER BY op.ordinalidad) AS nombres
+                    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(emp.js_operarios) = 'array' THEN emp.js_operarios ELSE '[]'::jsonb END)
+                         WITH ORDINALITY AS op(item, ordinalidad)
+                    WHERE NULLIF(op.item->>'nombre_completo', '') IS NOT NULL
+                ) ops ON TRUE
                 WHERE emp.id = :id AND emp.deleted_at IS NULL");
         $consulta->execute(['id' => $empaquetadoId]);
         $fila = $consulta->fetch(PDO::FETCH_ASSOC);
@@ -107,7 +114,7 @@ function notificarEmpaquetadoCreado(PDO $db, int $empaquetadoId): void
             'tipo' => 'empaquetado',
             'fecha' => $fila['created_at'],
             'titulo' => 'Empaquetado #' . (int)$fila['id'],
-            'detalle' => trim((string)$fila['producto']) . ' · ' . rtrim(rtrim(number_format((float)$fila['cantidad_tota'], 3, '.', ''), '0'), '.') . ' ' . trim((string)$fila['unidad']),
+            'detalle' => trim((string)$fila['operarios']) . ' empaquetó ' . rtrim(rtrim(number_format((float)$fila['cantidad_tota'], 3, '.', ''), '0'), '.') . ' ' . trim((string)$fila['unidad']) . ' de ' . trim((string)$fila['producto']),
             'enlace' => 'empaquetado.php',
         ]);
         if ($enviadas < 1) {
@@ -116,5 +123,45 @@ function notificarEmpaquetadoCreado(PDO $db, int $empaquetadoId): void
     } catch (Throwable $e) {
         // Un fallo de Push nunca debe revertir ni hacer parecer fallido el empaquetado ya guardado.
         error_log('No se pudo notificar empaquetado #' . $empaquetadoId . ': ' . $e->getMessage());
+    }
+}
+
+/** La venta confirmada se envía como Push inmediatamente después del commit. */
+function notificarVentaCreada(PDO $db, int $ventaId): void
+{
+    try {
+        $consulta = $db->prepare("SELECT v.id, v.codigo, v.created_at, v.monto_total,
+                    COALESCE(u.nombre_completo, 'Vendedor no registrado') AS vendedor,
+                    COALESCE(detalle.productos, 'Productos') AS productos
+                FROM venta v
+                LEFT JOIN usuario u ON u.id = v.vendedor_usuario_id
+                LEFT JOIN LATERAL (
+                    SELECT STRING_AGG(
+                        COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, NULLIF(i.item->>'producto', ''), 'Producto') ||
+                        ' × ' || COALESCE(NULLIF(i.item->>'cantidad', ''), '1') || ' ' || COALESCE(NULLIF(i.item->>'unidad_venta_corto', ''), 'paq.'),
+                        ', ' ORDER BY i.ordinalidad
+                    ) AS productos
+                    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.js_items) = 'array' THEN v.js_items ELSE '[]'::jsonb END)
+                         WITH ORDINALITY AS i(item, ordinalidad)
+                    LEFT JOIN producto p ON p.id = NULLIF(i.item->>'producto_id', '')::integer
+                ) detalle ON TRUE
+                WHERE v.id = :id AND v.estado = 'completada'");
+        $consulta->execute(['id' => $ventaId]);
+        $fila = $consulta->fetch(PDO::FETCH_ASSOC);
+        if (!$fila) return;
+
+        $enviadas = procesarNotificacionPush($db, [
+            'evento_id' => 'venta-' . (int)$fila['id'],
+            'tipo' => 'venta',
+            'fecha' => $fila['created_at'],
+            'titulo' => 'Venta ' . (string)$fila['codigo'] . ' · salida de productos',
+            'detalle' => (string)$fila['vendedor'] . ' vendió: ' . (string)$fila['productos'] . ' · Total S/ ' . number_format((float)$fila['monto_total'], 2, '.', ','),
+            'enlace' => 'listadoVentas.php',
+        ]);
+        if ($enviadas < 1) {
+            error_log('Push venta #' . $ventaId . ': no se envió a ningún navegador suscrito (revisa la suscripción y las claves VAPID del servicio web).');
+        }
+    } catch (Throwable $e) {
+        error_log('No se pudo notificar venta #' . $ventaId . ': ' . $e->getMessage());
     }
 }

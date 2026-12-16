@@ -54,6 +54,7 @@ require_once __DIR__ . '/executeQuery.php';
 require_once __DIR__ . '/auditoria.php';
 require_once __DIR__ . '/clssVerificarSession.php';
 require_once __DIR__ . '/tipoCambio.php';
+require_once __DIR__ . '/pushHelper.php';
 
 if (isset($_POST['accion'])) {
     try {
@@ -1368,6 +1369,8 @@ function guardarVenta()
         ]);
 
         $conectar->commit();
+
+        notificarVentaCreada($conectar, $ventaId);
 
         responderVenta(true, 'Venta registrada correctamente.', ['venta_id' => $ventaId, 'codigo' => $codigo, 'numero_nota_venta' => $numeroNotaVenta]);
     } catch (Throwable $e) {
