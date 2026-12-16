@@ -36,6 +36,14 @@ function enviarPushAAdministradores(PDO $db, array $notificacion): int
         'url' => (string)($notificacion['enlace'] ?? '/'),
         'tag' => (string)($notificacion['evento_id'] ?? 'actividad'),
         'icon' => '/assets/img/logo.png',
+        'activity' => [
+            'evento_id' => (string)($notificacion['evento_id'] ?? ''),
+            'tipo' => (string)($notificacion['tipo'] ?? 'actividad'),
+            'fecha' => (string)($notificacion['fecha'] ?? date(DATE_ATOM)),
+            'titulo' => (string)($notificacion['titulo'] ?? 'Plásticos Chepito'),
+            'detalle' => (string)($notificacion['detalle'] ?? 'Hay actividad nueva en el sistema.'),
+            'enlace' => (string)($notificacion['enlace'] ?? '/'),
+        ],
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
     foreach ($suscripciones as $fila) {
@@ -77,8 +85,28 @@ function procesarNotificacionPush(PDO $db, array $notificacion): int
 
         $cantidad = enviarPushAAdministradores($db, $notificacion);
         if ($cantidad > 0) {
-            $registrar = $db->prepare('INSERT INTO public.notificacion_push_enviada (evento_id, enviada_at) VALUES (:evento_id, NOW()) ON CONFLICT (evento_id) DO NOTHING');
-            $registrar->execute(['evento_id' => $eventoId]);
+            $contenido = [
+                'evento_id' => $eventoId,
+                'tipo' => (string)($notificacion['tipo'] ?? 'actividad'),
+                'fecha' => (string)($notificacion['fecha'] ?? date(DATE_ATOM)),
+                'titulo' => (string)($notificacion['titulo'] ?? 'Plásticos Chepito'),
+                'detalle' => (string)($notificacion['detalle'] ?? 'Hay actividad nueva en el sistema.'),
+                'enlace' => (string)($notificacion['enlace'] ?? '/'),
+            ];
+            $json = json_encode($contenido, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            $tieneContenido = (bool)$db->query("SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'notificacion_push_enviada' AND column_name = 'contenido'
+            )")->fetchColumn();
+            if ($tieneContenido) {
+                $registrar = $db->prepare('INSERT INTO public.notificacion_push_enviada (evento_id, enviada_at, contenido) VALUES (:evento_id, NOW(), CAST(:contenido AS jsonb)) ON CONFLICT (evento_id) DO NOTHING');
+                $registrar->execute(['evento_id' => $eventoId, 'contenido' => $json]);
+            } else {
+                // Compatibilidad durante el despliegue de la migración.
+                $registrar = $db->prepare('INSERT INTO public.notificacion_push_enviada (evento_id, enviada_at) VALUES (:evento_id, NOW()) ON CONFLICT (evento_id) DO NOTHING');
+                $registrar->execute(['evento_id' => $eventoId]);
+                error_log('La tabla notificacion_push_enviada requiere la columna contenido para mostrar el historial rápido de Push.');
+            }
         }
         return $cantidad;
     } finally {

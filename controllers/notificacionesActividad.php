@@ -4,6 +4,27 @@ declare(strict_types=1);
 function obtenerNotificacionesActividad(PDO $db, int $limite = 50, bool $soloNoEnviadas = false): array
 {
     $limite = max(1, min(250, $limite));
+
+    // El historial persistido por Push evita recorrer produccion, ensamblaje,
+    // ventas y transporte cada vez que se abre la campana.
+    try {
+        $guardadas = $db->query("SELECT contenido FROM public.notificacion_push_enviada
+            WHERE contenido IS NOT NULL AND enviada_at >= NOW() - INTERVAL '30 days'
+            ORDER BY enviada_at DESC LIMIT " . $limite)->fetchAll(PDO::FETCH_COLUMN);
+        if ($guardadas) {
+            $eventosGuardados = [];
+            foreach ($guardadas as $json) {
+                $evento = is_array($json) ? $json : json_decode((string)$json, true);
+                if (!is_array($evento) || empty($evento['evento_id'])) continue;
+                $eventosGuardados[] = $evento;
+            }
+            if ($eventosGuardados) return $eventosGuardados;
+        }
+    } catch (PDOException $e) {
+        // Instalaciones sin la migración siguen usando las consultas históricas
+        // de abajo; el despliegue conserva compatibilidad mientras se actualiza.
+        if (!str_contains($e->getMessage(), 'contenido')) throw $e;
+    }
     $pendienteVenta = $soloNoEnviadas
         ? "AND NOT EXISTS (SELECT 1 FROM public.notificacion_push_enviada n WHERE n.evento_id = 'venta-' || v.id::text)"
         : '';
