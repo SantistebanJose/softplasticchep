@@ -70,10 +70,14 @@ self.addEventListener('push', event => {
     vibrate: [160, 80, 160]
   };
   event.waitUntil((async () => {
-    await Promise.allSettled([guardarEventoPush(activity)]);
     await self.registration.showNotification(title, options);
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    clients.forEach(client => client.postMessage({ type: 'PC_PUSH_ACTIVITY', activity }));
+    // Mostrar Push no depende del historial local ni de que haya una pestaña abierta.
+    await Promise.allSettled([
+      guardarEventoPush(activity),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+        clients.forEach(client => client.postMessage({ type: 'PC_PUSH_ACTIVITY', activity }));
+      })
+    ]);
   })());
 });
 
