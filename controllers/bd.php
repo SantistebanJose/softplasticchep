@@ -16,7 +16,8 @@ function conectar_oll_BD() {
         //echo "conectadoo :)";
         return $conexion;
     } catch (PDOException $e) {
-        die("Error de conexión: " . $e->getMessage());
+        error_log('Error al conectar con PostgreSQL: ' . $e->getMessage());
+        throw new RuntimeException('No se pudo conectar a la base de datos.', 0, $e);
     }
 
 }

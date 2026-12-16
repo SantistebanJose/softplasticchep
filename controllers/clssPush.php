@@ -54,6 +54,8 @@ try {
     echo json_encode(['success' => false, 'message' => 'Acción no reconocida.']);
 } catch (Throwable $e) {
     error_log('Error en clssPush.php: ' . $e->getMessage());
-    http_response_code(400);
-    echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    $errorBaseDatos = $e instanceof PDOException || $e->getPrevious() instanceof PDOException;
+    http_response_code($errorBaseDatos ? 503 : 400);
+    $mensaje = $errorBaseDatos ? 'No se pudo consultar la actividad por un problema de conexión con la base de datos.' : $e->getMessage();
+    echo json_encode(['success' => false, 'message' => $mensaje], JSON_UNESCAPED_UNICODE);
 }
