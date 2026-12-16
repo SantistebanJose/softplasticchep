@@ -112,7 +112,7 @@ $puedeVerVentasMenu = usuarioTieneRol($usuarioMenu, 'administrador', 'ventas')
  const btn=document.getElementById('pcNotifToggle'), menu=document.getElementById('pcNotifMenu'), list=document.getElementById('pcNotifList'), badge=document.getElementById('pcNotifCount'), summary=document.getElementById('pcNotifSummary'), enable=document.getElementById('pcNotifEnable'), voice=document.getElementById('pcNotifVoice');
  if(!btn)return;
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const appBase=<?= json_encode(rtrim(str_replace('\\','/', substr((string)realpath(__DIR__), strlen((string)(realpath($_SERVER['DOCUMENT_ROOT'] ?? '') ?: '')))), '/') . '/', JSON_UNESCAPED_SLASHES) ?>;
+ const appBase=new URL('./',location.href).pathname;
  const seenKey='pc_notificaciones_vistas_hasta', seenPauseKey='pc_notificaciones_pausas_vistas',historyKey='pc_notificaciones_historial_push';let eventos=[],eventosConocidos=null,audioContext=null;
  const iconos={venta:'fa-cash-register text-success',despacho:'fa-truck-fast text-info',produccion:'fa-industry text-warning',ensamblaje:'fa-screwdriver-wrench text-primary',empaquetado:'fa-box-open text-primary',pausa:'fa-pause-circle text-warning'};
  function fechaLocal(v){const d=new Date(String(v).replace(' ','T'));return Number.isNaN(d.getTime())?'':d.toLocaleString('es-PE',{dateStyle:'short',timeStyle:'short'});}
