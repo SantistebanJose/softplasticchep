@@ -42,6 +42,7 @@ $puedeVerVentasMenu = usuarioTieneRol($usuarioMenu, 'administrador', 'ventas')
     <title><?= isset($pageTitle) ? htmlspecialchars($pageTitle) . ' — ' : '' ?>Plásticos Chepito</title>
     <link rel="icon" type="image/png" href="assets/img/logo.png?v=20261028">
     <link rel="apple-touch-icon" href="assets/img/logo.png?v=20261028">
+    <link rel="manifest" href="manifest.webmanifest">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">
@@ -118,8 +119,22 @@ $puedeVerVentasMenu = usuarioTieneRol($usuarioMenu, 'administrador', 'ventas')
  function actualizarBotonAvisos(){if(!enable)return;if(!('Notification'in window)){enable.textContent='Sonido al recibir avisos';return;}enable.textContent=Notification.permission==='granted'?'Sonido y avisos activados':Notification.permission==='denied'?'Avisos bloqueados · sonido disponible':'Activar sonido y avisos';}
  function render(){const seen=Number(localStorage.getItem(seenKey)||0), pausasVistas=new Set(JSON.parse(localStorage.getItem(seenPauseKey)||'[]'));const nuevas=eventos.filter(x=>new Date(String(x.fecha).replace(' ','T')).getTime()>seen||(x.tipo==='pausa'&&!pausasVistas.has(x.evento_id))).length;badge.hidden=!nuevas;badge.textContent=nuevas>99?'99+':nuevas;summary.textContent=eventos.length?`${eventos.length} avisos recientes`:'Todo al día';list.innerHTML=eventos.length?eventos.map(x=>`<a class="pc-notif-item" href="${esc(x.enlace||'#')}"><strong><i class="fa-solid ${iconos[x.tipo]||'fa-circle-info'} me-1"></i>${esc(x.titulo)}</strong><small>${esc(x.detalle)}<br>${esc(fechaLocal(x.fecha))}</small></a>`).join(''):'<div class="pc-notif-empty"><i class="fa-regular fa-circle-check me-1"></i>No hay actividad reciente.</div>';}
  async function cargar(){try{const body=new URLSearchParams({accion:'LISTARNOTIFICACIONES'});const r=await fetch('controllers/clssProduccion.php',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const j=await r.json();if(!j.success)throw Error(j.message);const recibidas=j.notificaciones||[];if(eventosConocidos===null){eventosConocidos=new Set(recibidas.map(x=>x.evento_id));if(localStorage.getItem(seenKey)===null)localStorage.setItem(seenKey,String(Date.now()));}else{const nuevas=recibidas.filter(x=>!eventosConocidos.has(x.evento_id));nuevas.slice(0,3).forEach(avisar);recibidas.forEach(x=>eventosConocidos.add(x.evento_id));}eventos=recibidas;render();}catch(e){summary.textContent='No se pudo consultar la actividad';list.innerHTML='<div class="pc-notif-empty">Intenta actualizar la página.</div>';}}
- enable?.addEventListener('click',async()=>{reproducirTono();if('Notification'in window&&Notification.permission==='default'){try{await Notification.requestPermission();}catch(_){}}actualizarBotonAvisos();});
- actualizarBotonAvisos();btn.addEventListener('click',()=>{menu.hidden=!menu.hidden;btn.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){cargar().then(()=>{localStorage.setItem(seenKey,String(Date.now()));localStorage.setItem(seenPauseKey,JSON.stringify([...new Set([...JSON.parse(localStorage.getItem(seenPauseKey)||'[]'),...eventos.filter(x=>x.tipo==='pausa').map(x=>x.evento_id)])]));render();});}});document.addEventListener('click',e=>{if(!e.target.closest('#pcNotifWrap'))menu.hidden=true;});cargar();setInterval(cargar,120000);
+ async function pushCall(accion,datos={}){const body=new URLSearchParams({accion,...datos});const r=await fetch('controllers/clssPush.php',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const j=await r.json();if(!j.success)throw Error(j.message||'No se pudo activar Push.');return j;}
+ function urlBase64ToUint8Array(value){const padding='='.repeat((4-value.length%4)%4),base64=(value+padding).replace(/-/g,'+').replace(/_/g,'/'),raw=atob(base64);return Uint8Array.from([...raw].map(c=>c.charCodeAt(0)));}
+ async function activarPush(){
+   reproducirTono();
+   if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window)){throw Error('Este navegador no permite notificaciones Push. Usa Chrome, Edge o Safari actualizado.');}
+   if(Notification.permission==='denied')throw Error('Las notificaciones están bloqueadas en los permisos de este sitio.');
+   if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('No se concedió permiso para mostrar notificaciones.');
+   const config=await pushCall('CONFIG');if(!config.publicKey)throw Error('Falta configurar las claves VAPID del servidor.');
+   const base=new URL('./',location.href),registro=await navigator.serviceWorker.register(new URL('service-worker.js',base),{scope:base.pathname});
+   let suscripcion=await registro.pushManager.getSubscription();
+   if(!suscripcion)suscripcion=await registro.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(config.publicKey)});
+   await pushCall('SUSCRIBIR',{subscription:JSON.stringify(suscripcion)});
+   enable.textContent='Avisos activados en este dispositivo';
+ }
+ enable?.addEventListener('click',async()=>{try{await activarPush();}catch(e){enable.textContent='No se pudo activar';setTimeout(actualizarBotonAvisos,3500);window.alert(e.message);}});
+ actualizarBotonAvisos();if('serviceWorker'in navigator){const base=new URL('./',location.href);navigator.serviceWorker.register(new URL('service-worker.js',base),{scope:base.pathname}).then(reg=>reg.pushManager.getSubscription()).then(s=>{if(s&&enable)enable.textContent='Avisos activados en este dispositivo';}).catch(()=>{});}btn.addEventListener('click',()=>{menu.hidden=!menu.hidden;btn.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){cargar().then(()=>{localStorage.setItem(seenKey,String(Date.now()));localStorage.setItem(seenPauseKey,JSON.stringify([...new Set([...JSON.parse(localStorage.getItem(seenPauseKey)||'[]'),...eventos.filter(x=>x.tipo==='pausa').map(x=>x.evento_id)])]));render();});}});document.addEventListener('click',e=>{if(!e.target.closest('#pcNotifWrap'))menu.hidden=true;});cargar();setInterval(cargar,120000);
 })();
 </script>
 <?php endif; ?>

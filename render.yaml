@@ -1,9 +1,25 @@
 services:
   - type: web
     name: caracol-saas
-    runtime: php
-    buildCommand: apt-get install -y php-zip php-curl php-mbstring php-pgsql && composer install --no-dev --optimize-autoloader
-    startCommand: php -S 0.0.0.0:$PORT -t /var/www/html
+    runtime: docker
     envVars:
       - key: CHEQUEA_API_TOKEN
         sync: false
+      - key: PUSH_VAPID_PUBLIC_KEY
+        sync: false
+      - key: PUSH_VAPID_PRIVATE_KEY
+        sync: false
+      - key: PUSH_VAPID_SUBJECT
+        value: https://plasticos-chepito.onrender.com
+  - type: cron
+    name: chepito-push-notifications
+    runtime: docker
+    schedule: "*/1 * * * *"
+    dockerCommand: php /var/www/html/scripts/push_dispatcher.php
+    envVars:
+      - key: PUSH_VAPID_PUBLIC_KEY
+        sync: false
+      - key: PUSH_VAPID_PRIVATE_KEY
+        sync: false
+      - key: PUSH_VAPID_SUBJECT
+        value: https://plasticos-chepito.onrender.com

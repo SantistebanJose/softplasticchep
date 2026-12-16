@@ -1,0 +1,19 @@
+{
+  "name": "plasticos-chepito/gestion",
+  "description": "Dependencias del sistema de gestión Plásticos Chepito",
+  "type": "project",
+  "license": "proprietary",
+  "require": {
+    "php": "^8.2",
+    "guzzlehttp/guzzle": "^7.9",
+    "minishlink/web-push": "^11.0",
+    "php-http/guzzle7-adapter": "^1.1"
+  },
+  "config": {
+    "sort-packages": true,
+    "optimize-autoloader": true,
+    "platform": {
+      "php": "8.2.0"
+    }
+  }
+}
