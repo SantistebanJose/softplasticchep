@@ -22,7 +22,14 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
-      if (client.url === target && 'focus' in client) return client.focus();
+      if ('focus' in client) {
+        client.postMessage({ type: 'PC_PUSH_ACTIVITY' });
+        if (client.url !== target && 'navigate' in client) {
+          const navigated = await client.navigate(target);
+          return navigated ? navigated.focus() : client.focus();
+        }
+        return client.focus();
+      }
     }
     return self.clients.openWindow ? self.clients.openWindow(target) : undefined;
   })());
