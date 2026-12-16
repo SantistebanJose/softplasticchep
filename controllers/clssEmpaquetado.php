@@ -7,6 +7,7 @@ require_once __DIR__ . '/bd.php';
 require_once __DIR__ . '/executeQuery.php';
 require_once __DIR__ . '/auditoria.php';
 require_once __DIR__ . '/clssVerificarSession.php';
+require_once __DIR__ . '/pushHelper.php';
 
 iniciarSesionSegura();
 
@@ -1232,6 +1233,7 @@ function crearEmpaquetado()
         registrarLecturasQrEmpaquetado($conectar, (int)$empaquetadoId, $bultosLimpios);
 
         $conectar->commit();
+        notificarEmpaquetadoCreado($conectar, (int)$empaquetadoId);
         responder(true, 'Empaquetado registrado correctamente.', ['id' => $empaquetadoId]);
     } catch (Throwable $e) {
         $conectar->rollBack();
@@ -1387,6 +1389,7 @@ function crearEmpaquetadoMezcla($conectar, int $productoId, int $operarioIdPrima
         }
 
         $conectar->commit();
+        notificarEmpaquetadoCreado($conectar, (int)$empaquetadoId);
         responder(true, 'Empaquetado (mezcla) registrado correctamente.', [
             'id' => $empaquetadoId,
             'bolsas_teoricas_estimadas' => round($bolsasTeoricas, 2),

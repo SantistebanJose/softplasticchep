@@ -19,16 +19,11 @@ try {
         exit(0);
     }
     $eventos = obtenerNotificacionesActividad($db, 250, true);
-    $existe = $db->prepare('SELECT 1 FROM public.notificacion_push_enviada WHERE evento_id = :evento_id');
-    $registrar = $db->prepare('INSERT INTO public.notificacion_push_enviada (evento_id, enviada_at) VALUES (:evento_id, NOW()) ON CONFLICT (evento_id) DO NOTHING');
     $enviados = 0;
     foreach ($eventos as $evento) {
-        $existe->execute(['evento_id' => $evento['evento_id']]);
-        if ($existe->fetchColumn()) continue;
         try {
-            $cantidad = enviarPushAAdministradores($db, $evento);
+            $cantidad = procesarNotificacionPush($db, $evento);
             if ($cantidad > 0) {
-                $registrar->execute(['evento_id' => $evento['evento_id']]);
                 $enviados++;
             }
         } catch (Throwable $e) {
