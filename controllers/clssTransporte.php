@@ -5,6 +5,7 @@ require_once __DIR__ . '/executeQuery.php';
 require_once __DIR__ . '/clssVerificarSession.php';
 require_once __DIR__ . '/tipoCambio.php';
 require_once __DIR__ . '/auditoria.php';
+require_once __DIR__ . '/pushHelper.php';
 
 if (isset($_POST['accion'])) {
     try {
@@ -377,7 +378,9 @@ function guardarDespacho(): void
                 executeNonQuery($db,"UPDATE movimiento_inventario mi SET js_venta_id = (CASE WHEN jsonb_typeof(mi.js_venta_id)='array' THEN mi.js_venta_id WHEN mi.js_venta_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(mi.js_venta_id) END) || jsonb_build_array(CAST(:evento AS jsonb)) WHERE mi.id=(SELECT m2.id FROM movimiento_inventario m2 WHERE m2.empaquetado_id=:pack_id ORDER BY m2.created_at DESC,m2.id DESC LIMIT 1)",['evento'=>$evento,'pack_id'=>$line['empaquetado_id']]);
             }
         }
-        $db->commit(); responderTransporte(true,'Carga confirmada y ticket interno listo.',['registro_uid'=>$registroUid,'monto_total_pen'=>$total,'moneda_cobro'=>$monedaCodigo,'monto_total_cobro'=>$montoCobro,'tipo_cambio'=>$tc,'fuente_tipo_cambio'=>$fuenteTc,'ubicacion_destino'=>$destino]);
+        $db->commit();
+        notificarDespachoRegistrado($db, $registroUid);
+        responderTransporte(true,'Carga confirmada y ticket interno listo.',['registro_uid'=>$registroUid,'monto_total_pen'=>$total,'moneda_cobro'=>$monedaCodigo,'monto_total_cobro'=>$montoCobro,'tipo_cambio'=>$tc,'fuente_tipo_cambio'=>$fuenteTc,'ubicacion_destino'=>$destino]);
     } catch(Throwable $e){if($db->inTransaction())$db->rollBack(); if($e instanceof RuntimeException)responderTransporte(false,$e->getMessage()); throw $e;}
 }
 
@@ -428,6 +431,7 @@ function cambiarEstadoDespacho(): void
         }
         if($estado==='R'&&!empty($cabecera[0]['stock_despachado'])){$lineas=executeQuery($db,"SELECT producto_id,empaquetado_id,cantidad,js_session FROM rel_venta_producto WHERE js_session->>'registro_uid'=:uid AND deleted_at IS NULL FOR UPDATE",['uid'=>$uid]);foreach($lineas as $linea){$p=executeQuery($db,'SELECT stock FROM producto WHERE id=:id FOR UPDATE',['id'=>$linea['producto_id']]);if(!$p)continue;$antes=(float)$p[0]['stock'];$despues=round($antes+(float)$linea['cantidad'],2);executeNonQuery($db,'UPDATE producto SET stock=:stock,updated_at=NOW() WHERE id=:id',['stock'=>$despues,'id'=>$linea['producto_id']]);$evento=json_encode(['tipo'=>'rechazo_despacho','registro_uid'=>$uid,'viaje_id'=>(int)$cabecera[0]['movimiento_transporte_id'],'cliente_ruc'=>$cabecera[0]['cliente_ruc'],'cliente'=>$cabecera[0]['cliente'],'fecha'=>date(DATE_ATOM)],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);executeNonQuery($db,"INSERT INTO movimiento_inventario(producto_id,empaquetado_id,fecha,tipo,es_traslado,cantidad,cantidad_anterior,cantidad_posterior,js_venta_id,created_at) VALUES(:producto_id,:empaquetado_id,CURRENT_DATE,'ENTRADA',FALSE,:cantidad,:anterior,:posterior,jsonb_build_array(CAST(:evento AS jsonb)),NOW())",['producto_id'=>$linea['producto_id'],'empaquetado_id'=>$linea['empaquetado_id'],'cantidad'=>$linea['cantidad'],'anterior'=>$antes,'posterior'=>$despues,'evento'=>$evento]);if(!empty($linea['empaquetado_id'])){$info=json_decode((string)$linea['js_session'],true)?:[];$consumo=(float)($info['consumo_paquete']??0);if($consumo>0){$actualPack=executeQuery($db,'SELECT COALESCE(cantidad_disponible_tmp,cantidad_tota) AS cantidad FROM empaquetado WHERE id=:id FOR UPDATE',['id'=>$linea['empaquetado_id']]);if($actualPack){$restore=round((float)$actualPack[0]['cantidad']+$consumo,4);executeNonQuery($db,'UPDATE empaquetado SET cantidad_disponible_tmp=:cantidad,update_at=NOW() WHERE id=:id',['cantidad'=>$restore,'id'=>$linea['empaquetado_id']]);}}}}}
         if($estado==='R'){$netos=executeQuery($db,"SELECT cuenta_pago_id,COALESCE(SUM(CASE WHEN tipo_movimiento='INGRESO' THEN monto ELSE -monto END),0) AS monto,MAX(referencia) AS referencia FROM movimiento_pago WHERE movimiento_transporte_venta_uid=:uid AND deleted_at IS NULL GROUP BY cuenta_pago_id ORDER BY cuenta_pago_id",['uid'=>$uid]);foreach($netos as $neto)if((float)$neto['monto']>0.009)executeNonQuery($db,"INSERT INTO movimiento_pago(cuenta_pago_id,tipo_movimiento,monto,descripcion,referencia,movimiento_transporte_venta_uid,created_at) VALUES(:cuenta,'EGRESO',:monto,'Reversión por rechazo de despacho',:referencia,:uid,NOW())",['cuenta'=>$neto['cuenta_pago_id'],'monto'=>$neto['monto'],'referencia'=>$neto['referencia'],'uid'=>$uid]);}
-        executeNonQuery($db,"UPDATE movimiento_transporte_venta SET estado=:estado,update_at=NOW() WHERE js_session->>'registro_uid'=:uid AND deleted_at IS NULL",['estado'=>$estado,'uid'=>$uid]);$db->commit();responderTransporte(true,$estado==='R'?'Despacho rechazado: stock, bultos y pagos devueltos.':'Entrega registrada.');
+        executeNonQuery($db,"UPDATE movimiento_transporte_venta SET estado=:estado,update_at=NOW() WHERE js_session->>'registro_uid'=:uid AND deleted_at IS NULL",['estado'=>$estado,'uid'=>$uid]);$db->commit();
+        responderTransporte(true,$estado==='R'?'Despacho rechazado: stock, bultos y pagos devueltos.':'Entrega registrada.');
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();if($e instanceof RuntimeException)responderTransporte(false,$e->getMessage());throw $e;}
 }

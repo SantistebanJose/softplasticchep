@@ -153,6 +153,7 @@ require_once __DIR__ . '/featureFlags.php';
 require_once __DIR__ . '/executeQuery.php';
 require_once __DIR__ . '/auditoria.php';
 require_once __DIR__ . '/clssVerificarSession.php';
+require_once __DIR__ . '/pushHelper.php';
 
 iniciarSesionSegura();
 
@@ -3537,6 +3538,7 @@ function registrarAvanceEnsamblaje(int $id): void
                 WHERE id = :id
             ", ['avance' => json_encode($avanceSimple, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'movimiento' => $movimiento, 'id' => $id]);
             $conectar->commit();
+            notificarAvanceEnsamblaje($conectar, $id, $avanceSimple);
             responder(true, 'Pesaje registrado en kg. Puedes agregar más avances y finalizar cuando corresponda.', [
                 'avance' => $avanceSimple, 'unidad_salida_codigo' => 'kg',
             ]);
@@ -3734,6 +3736,7 @@ function registrarAvanceEnsamblaje(int $id): void
         ", ['avance' => $eventoJson, 'movimiento' => $movimiento, 'id' => $id]);
 
         $conectar->commit();
+        notificarAvanceEnsamblaje($conectar, $id, $avance);
         responder(true, 'Avance registrado y componentes descontados según la receta.', [
             'avance' => $avance,
             'unidad_salida_codigo' => strtolower($unidadAvance),
@@ -3797,6 +3800,7 @@ function registrarUnidadesTerminadasEnsamblaje(int $id): void
         ]]), JSON_UNESCAPED_UNICODE);
         executeNonQuery($conectar, "UPDATE ensamblaje SET js_avances_operarios = array_append(COALESCE(js_avances_operarios, ARRAY[]::jsonb[]), :evento::jsonb), js_usuario = :movimiento::jsonb, js_historial = COALESCE(js_historial, '[]'::jsonb) || jsonb_build_array(:movimiento::jsonb), update_at = NOW() WHERE id = :id", ['evento' => $jsonEvento, 'movimiento' => $movimiento, 'id' => $id]);
         $conectar->commit();
+        notificarAvanceEnsamblaje($conectar, $id, $evento);
         responder(true, 'Conteo de unidades guardado por persona, color y día.', ['evento' => $evento]);
     } catch (Throwable $e) {
         if ($conectar->inTransaction()) $conectar->rollBack();
