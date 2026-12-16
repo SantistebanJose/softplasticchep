@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bd.php';
 require_once __DIR__ . '/clssVerificarSession.php';
 require_once __DIR__ . '/pushHelper.php';
+require_once __DIR__ . '/notificacionesActividad.php';
 
 header('Content-Type: application/json; charset=utf-8');
 try {
@@ -10,6 +11,12 @@ try {
     exigirRol($usuario, ['administrador']);
     $accion = strtoupper(trim((string)($_POST['accion'] ?? '')));
     $db = conectar_oll_BD();
+
+    if ($accion === 'LISTARNOTIFICACIONES') {
+        $eventos = obtenerNotificacionesActividad($db, 50);
+        echo json_encode(['success' => true, 'message' => 'OK', 'notificaciones' => $eventos], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
 
     if ($accion === 'CONFIG') {
         $cfg = pushVapidConfig();
