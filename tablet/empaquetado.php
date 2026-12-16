@@ -415,8 +415,30 @@ $operarioNombre = $_SESSION['operario_nombre'] ?? 'Operario';
 
 /* Tablets muy angostas en portrait: reducir el relleno de las tarjetas un poco */
 @media (max-width:600px){
-    .pc-emp-workspace{ padding: 14px; gap:14px; }
-    .pc-panel{ padding:16px; }
+    .pc-emp-body{overflow-x:hidden}
+    .pc-emp-shell,.pc-emp-workspace,.pc-panel,.pc-panel-detail,#estacionArmadoCard,#formEstacionArmado{width:100%;min-width:0;max-width:100%}
+    .pc-emp-workspace{padding:12px;gap:12px}
+    .pc-panel{padding:12px}
+    .pc-panel-detail{overflow-x:hidden}
+    .pc-tabs-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:visible;padding:0}
+    .pc-tab-item{width:100%;min-width:0;white-space:normal;justify-content:flex-start;gap:7px;padding:10px;font-size:.84em;line-height:1.25}
+    .pc-tab-item span:not(.cnt){white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+    .pc-tab-item .cnt{flex:0 0 auto;padding:2px 7px}
+    .pc-estacion{display:block;width:100%;min-width:0}
+    .pc-estacion>div:first-child,.pc-mezcla-panel{width:100%;min-width:0;max-width:100%}
+    .pc-estacion>div:first-child{margin-bottom:10px}
+    .pc-sacos-grid{width:100%;min-width:0;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .pc-saco-card{min-width:0;max-width:100%;padding:9px;overflow:hidden}
+    .pc-saco-card .nombre{overflow-wrap:anywhere;line-height:1.2}
+    .pc-mezcla-panel{padding:12px}
+    .pc-mezcla-fila{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(76px,88px) 40px;gap:6px;width:100%;min-width:0}
+    .pc-mezcla-fila .nombre{white-space:normal;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2}
+    .pc-mezcla-fila input{width:100%;min-width:0;max-width:100%;padding-inline:7px;font-size:.9rem}
+    .pc-mezcla-fila .pc-bulto-remove{width:40px;min-width:40px;min-height:40px;padding:6px}
+    .pc-paquete-box{padding:11px}
+    .pc-paquete-box .fila{gap:8px;flex-wrap:wrap;min-width:0}
+    .pc-paquete-box .fila>*{min-width:0}
+    .pc-paquete-box .fila .form-control{width:100%;max-width:120px}
 }
 </style>
 
