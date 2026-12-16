@@ -335,27 +335,50 @@ function notificarAvanceEnsamblaje(PDO $db, int $ensamblajeId, array $avance): v
 function notificarEnsamblajeFinalizado(PDO $db, int $ensamblajeId, float $cantidadSalida, string $unidad, bool $retornoExterno = false, bool $enviadoEmpaquetado = false): void
 {
     try {
-        $consulta = $db->prepare("SELECT e.id, e.fin,
+        $consulta = $db->prepare("SELECT e.id, e.fin, e.js_operarios,
                     COALESCE(p.codigo || ' · ', '') || COALESCE(p.descripcion, 'Producto') AS producto,
-                    COALESCE(c.nombre, 'Color no especificado') AS color
+                    COALESCE(c.nombre, 'Color no especificado') AS color,
+                    COALESCE(NULLIF(um.nombre, ''), :unidad) AS unidad_completa
                 FROM ensamblaje e
                 JOIN producto p ON p.id = e.producto_id
+                LEFT JOIN unidad_medida um ON um.id = e.unidad_salida_id
                 LEFT JOIN color c ON c.id = COALESCE(e.color_id, (
                     SELECT pd.color_id FROM rel_ensamblaje_producto rep
                     JOIN produccion pd ON pd.id = rep.molde_produccion_id
                     WHERE rep.ensamblaje_id = e.id AND rep.deleted_at IS NULL ORDER BY rep.id LIMIT 1
                 ))
                 WHERE e.id = :id AND e.deleted_at IS NULL AND e.fin IS NOT NULL");
-        $consulta->execute(['id' => $ensamblajeId]);
+        $consulta->execute(['id' => $ensamblajeId, 'unidad' => $unidad]);
         $fila = $consulta->fetch(PDO::FETCH_ASSOC);
         if (!$fila) return;
 
         $cantidad = rtrim(rtrim(number_format($cantidadSalida, 3, '.', ','), '0'), '.');
+        $unidadClave = strtoupper(trim($unidad));
+        $unidadLarga = match ($unidadClave) {
+            'KG', 'KGS', 'KILOGRAMO', 'KILOGRAMOS' => $cantidadSalida === 1.0 ? 'kilogramo' : 'kilogramos',
+            'G', 'GR', 'GRS', 'GRAMO', 'GRAMOS' => $cantidadSalida === 1.0 ? 'gramo' : 'gramos',
+            'UND', 'UNID', 'UNIDAD', 'UNIDADES', 'PZA', 'PIEZA', 'PIEZAS' => $cantidadSalida === 1.0 ? 'unidad' : 'unidades',
+            'L', 'LT', 'LTS', 'LITRO', 'LITROS' => $cantidadSalida === 1.0 ? 'litro' : 'litros',
+            'ML', 'MILILITRO', 'MILILITROS' => 'mililitros',
+            default => trim((string)$fila['unidad_completa']),
+        };
+        if ($unidadLarga === trim($unidad) && $cantidadSalida !== 1.0) {
+            if (preg_match('/o$/iu', $unidadLarga)) $unidadLarga = substr($unidadLarga, 0, -1) . 'os';
+            elseif (preg_match('/a$/iu', $unidadLarga)) $unidadLarga .= 's';
+        }
+        $equipo = json_decode((string)($fila['js_operarios'] ?? '[]'), true);
+        $nombres = [];
+        foreach (is_array($equipo) ? $equipo : [] as $operario) {
+            if (!is_array($operario)) continue;
+            $nombre = trim((string)($operario['nombre_completo'] ?? $operario['nombre'] ?? ''));
+            if ($nombre !== '') $nombres[] = $nombre;
+        }
+        $responsables = $nombres ? implode(', ', array_unique($nombres)) : 'Equipo de ensamblaje';
         $tipo = 'ensamblaje';
         $titulo = $retornoExterno
             ? 'Retorno de ensamblaje recibido · #' . $ensamblajeId
             : 'Ensamblaje finalizado · #' . $ensamblajeId;
-        $detalle = $fila['producto'] . ' · ' . $fila['color'] . ' · salida ' . $cantidad . ' ' . trim($unidad);
+        $detalle = $responsables . ' ensambló ' . $fila['producto'] . ' · ' . $fila['color'] . ' · salida ' . $cantidad . ' ' . $unidadLarga;
         if ($enviadoEmpaquetado) $detalle .= ' · enviado a Empaquetado';
 
         procesarNotificacionPush($db, [
