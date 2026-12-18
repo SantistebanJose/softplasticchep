@@ -231,6 +231,29 @@ function notificarDespachoRegistrado(PDO $db, string $registroUid): void
     }
 }
 
+/** Notifica únicamente el cruce del material desde sobre el mínimo hasta el mínimo o menos. */
+function notificarMaterialBajoMinimo(PDO $db, array $material): void
+{
+    try {
+        $id = (int)($material['id'] ?? 0);
+        if ($id <= 0) return;
+        $nombre = trim((string)($material['nombre'] ?? 'Material'));
+        $unidad = trim((string)($material['unidad'] ?? ''));
+        $stock = rtrim(rtrim(number_format((float)($material['stock_actual'] ?? 0), 3, '.', ','), '0'), '.');
+        $minimo = rtrim(rtrim(number_format((float)($material['stock_minimo'] ?? 0), 3, '.', ','), '0'), '.');
+        procesarNotificacionPush($db, [
+            'evento_id' => 'material-bajo-minimo-' . $id . '-' . bin2hex(random_bytes(8)),
+            'tipo' => 'material',
+            'fecha' => date(DATE_ATOM),
+            'titulo' => 'Stock bajo · ' . $nombre,
+            'detalle' => $nombre . ' quedó con ' . $stock . ($unidad !== '' ? ' ' . $unidad : '') . ' de stock. Mínimo configurado: ' . $minimo . ($unidad !== '' ? ' ' . $unidad : '') . '.',
+            'enlace' => 'materiales.php',
+        ]);
+    } catch (Throwable $e) {
+        error_log('No se pudo notificar el stock bajo del material: ' . $e->getMessage());
+    }
+}
+
 /** Notifica la creación de una nueva corrida de producción. */
 function notificarProduccionCreada(PDO $db, int $produccionId): void
 {
@@ -331,7 +354,9 @@ function notificarAvanceEnsamblaje(PDO $db, int $ensamblajeId, array $avance): v
     }
 }
 
-/** Notifica el cierre confirmado de un ensamblaje, separado de sus avances. */
+/** Notifica el cierre confirmado de un ensamblaje, separado de sus avances.
+ * El detalle incluye participantes y unidades en formato legible para la voz.
+ */
 function notificarEnsamblajeFinalizado(PDO $db, int $ensamblajeId, float $cantidadSalida, string $unidad, bool $retornoExterno = false, bool $enviadoEmpaquetado = false): void
 {
     try {

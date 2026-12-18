@@ -86,14 +86,31 @@ function descontarStockMaterial(PDO $conexion, int $materialId, float $cantidad)
     }
 
     $actualizado = executeQuery($conexion, "
-        UPDATE material
-        SET stock_actual = stock_actual - :cantidad
-        WHERE id = :id
-          AND stock_actual >= :cantidad
-        RETURNING nombre, stock_actual
-    ", ['cantidad' => $cantidad, 'id' => $materialId]);
+        WITH saldo_anterior AS (
+            SELECT m.id, m.stock_actual, m.stock_minimo, u.nombre_corto AS unidad
+            FROM material m
+            LEFT JOIN unidad_medida u ON u.id = m.unidad_medida_id
+            WHERE m.id = :id
+            FOR UPDATE OF m
+        )
+        UPDATE material AS m
+        SET stock_actual = m.stock_actual - :cantidad_update
+        FROM saldo_anterior AS s
+        WHERE m.id = s.id
+          AND s.stock_actual >= :cantidad_validacion
+        RETURNING m.id, m.nombre, m.stock_actual, m.stock_minimo,
+                  s.stock_actual AS stock_anterior, s.unidad
+    ", ['cantidad_update' => $cantidad, 'cantidad_validacion' => $cantidad, 'id' => $materialId]);
 
     if (!empty($actualizado)) {
+        $fila = $actualizado[0];
+        $stockAnterior = (float)($fila['stock_anterior'] ?? 0);
+        $stockActual = (float)($fila['stock_actual'] ?? 0);
+        $stockMinimo = (float)($fila['stock_minimo'] ?? 0);
+        if ($stockMinimo > 0 && $stockAnterior > $stockMinimo && $stockActual <= $stockMinimo) {
+            require_once __DIR__ . '/pushHelper.php';
+            notificarMaterialBajoMinimo($conexion, $fila);
+        }
         return $actualizado[0];
     }
 
