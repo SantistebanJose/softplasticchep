@@ -475,6 +475,13 @@ function guardarMaterial()
                 'js_producto'      => $jsProductoJson,
             ]);
             $conectar->commit();
+            if ((float)$stockMinimo > 0 && $stockEnBase > (float)$stockMinimo && (float)$stockActual <= (float)$stockMinimo) {
+                require_once __DIR__ . '/pushHelper.php';
+                notificarMaterialBajoMinimo($conectar, [
+                    'id' => $id, 'nombre' => $nombre, 'stock_actual' => $stockActual,
+                    'stock_minimo' => $stockMinimo, 'unidad' => $datosNuevos['nombre_unidad'],
+                ]);
+            }
         } catch (Throwable $e) {
             if ($conectar->inTransaction()) $conectar->rollBack();
             throw $e;

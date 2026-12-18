@@ -70,14 +70,47 @@ function executeNonQuery(PDO $conexion, string $query, array $params = []): int
     return $filas;
 }
 
-/**
- * Descuenta stock de forma atómica dentro de la transacción del llamador.
- * PostgreSQL bloquea la fila mientras evalúa y aplica el UPDATE; si otra
- * petición consumió antes, la condición stock_actual >= cantidad se vuelve
- * a evaluar con el saldo actualizado y el descuento no se realiza.
- *
- * @return array{nombre:string, stock_actual:string} material y saldo restante
- */
+/** Avisos pendientes de confirmar por conexión. */
+function &avisosMaterialPendientes(): WeakMap
+{
+    static $pendientes = null;
+    if ($pendientes === null) $pendientes = new WeakMap();
+    return $pendientes;
+}
+
+function programarAvisoMaterialBajo(PDO $conexion, array $material): void
+{
+    $pendientes = &avisosMaterialPendientes();
+    $lista = $pendientes[$conexion] ?? [];
+    $lista[(int)$material['id']] = $material;
+    $pendientes[$conexion] = $lista;
+    if (!$conexion->inTransaction()) enviarAvisosMaterialPendientes($conexion);
+}
+
+function enviarAvisosMaterialPendientes(PDO $conexion): void
+{
+    if ($conexion->inTransaction()) return;
+    $pendientes = &avisosMaterialPendientes();
+    $lista = $pendientes[$conexion] ?? [];
+    unset($pendientes[$conexion]);
+    if (!$lista) return;
+    require_once __DIR__ . '/pushHelper.php';
+    foreach ($lista as $material) {
+        try {
+            $actual = executeQuery($conexion, "SELECT m.id, m.nombre, m.stock_actual, m.stock_minimo, u.nombre_corto AS unidad
+                FROM material m LEFT JOIN unidad_medida u ON u.id = m.unidad_medida_id
+                WHERE m.id = :id AND m.deleted_at IS NULL", ['id' => (int)$material['id']]);
+            if ($actual && (float)$actual[0]['stock_minimo'] > 0
+                && (float)$actual[0]['stock_actual'] <= (float)$actual[0]['stock_minimo']) {
+                notificarMaterialBajoMinimo($conexion, $actual[0]);
+            }
+        } catch (Throwable $e) {
+            error_log('No se pudo revisar el stock mínimo: ' . $e->getMessage());
+        }
+    }
+}
+
+/** Descuenta stock de forma atómica dentro de la transacción del llamador. */
 function descontarStockMaterial(PDO $conexion, int $materialId, float $cantidad): array
 {
     $cantidad = round($cantidad, 4);
@@ -108,8 +141,7 @@ function descontarStockMaterial(PDO $conexion, int $materialId, float $cantidad)
         $stockActual = (float)($fila['stock_actual'] ?? 0);
         $stockMinimo = (float)($fila['stock_minimo'] ?? 0);
         if ($stockMinimo > 0 && $stockAnterior > $stockMinimo && $stockActual <= $stockMinimo) {
-            require_once __DIR__ . '/pushHelper.php';
-            notificarMaterialBajoMinimo($conexion, $fila);
+            programarAvisoMaterialBajo($conexion, $fila);
         }
         return $actualizado[0];
     }
