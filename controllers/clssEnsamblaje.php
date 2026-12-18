@@ -1008,8 +1008,10 @@ function buscarProduccionesDisponibles()
         : "(SELECT COUNT(DISTINCT (assoc_color->>'producto_id')::bigint)
             FROM jsonb_array_elements(COALESCE(t2.js_producto, '[]'::jsonb)) assoc_color) > 1";
     if ($texto !== '') {
-        $where[] = "LOWER(t2.nombre) LIKE LOWER(:texto)";
-        $params['texto'] = "%$texto%";
+        $where[] = "(LOWER(COALESCE(t2.nombre, '')) LIKE LOWER(:texto_molde)
+                    OR LOWER(COALESCE(t3.nombre, '')) LIKE LOWER(:texto_color))";
+        $params['texto_molde'] = "%$texto%";
+        $params['texto_color'] = "%$texto%";
     }
 
     $sql = "SELECT
